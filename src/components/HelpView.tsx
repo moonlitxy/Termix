@@ -41,7 +41,7 @@ const BLOCKS: HelpBlock[] = [
     title: "终端使用",
     desc: "终端窗口与底部文件面板一体化，切换到其他模块时终端仅隐藏而不卸载，会话输出与连接状态不会丢失。",
     items: [
-      "执行命令：按 Ctrl+L 唤出底部输入框，↑↓ 键切换历史（历史按会话持久化）",
+      "执行命令：底部输入框常驻显示，⌘L / Ctrl+Shift+L 聚焦，↑↓ 键切换历史（历史按会话持久化）",
       "同步输入：状态栏「同步输入」开启后，本终端输入会同步写到其他已连接标签（含分屏）",
       "复制粘贴：选中文本后右键「复制」或按 Cmd/Ctrl+C；多行粘贴会先确认再发送",
       "终端内搜索：按 Ctrl+F 高亮搜索当前终端输出",
@@ -195,7 +195,7 @@ const BLOCKS_EN: HelpBlock[] = [
     title: "Terminal",
     desc: "The terminal and the bottom file panel share one window; switching modules only hides the terminal, so output and connection state survive.",
     items: [
-      "Run commands: press Ctrl+L for the bottom input, ↑↓ to browse persisted history",
+      "Run commands: the bottom input is always visible; focus it with ⌘L / Ctrl+Shift+L, then use ↑↓ to browse persisted history",
       "Broadcast input: enable it in the status bar to mirror keystrokes to other connected tabs (split panes included)",
       "Copy/paste: select then right-click “Copy” or Cmd/Ctrl+C; multi-line paste asks for confirmation",
       "Search: Ctrl+F highlights matches in the current terminal buffer",

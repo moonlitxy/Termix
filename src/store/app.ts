@@ -70,7 +70,7 @@ interface AppState {
   rightPanelExpanded: boolean;
   /** 悬浮传输窗口是否展开 */
   transferWindowOpen: boolean;
-  /** 底部命令输入条展开状态：默认隐藏，应用快捷键唤出 */
+  /** 底部命令输入条展开状态：有终端标签时常驻显示，用户仍可手动收起 */
   commandInputOpen: boolean;
   /** 各标签的重连触发计数：请求重新连接时自增，终端视图据此重建连接 */
   reconnectNonce: Record<string, number>;
@@ -188,7 +188,7 @@ export const useApp = create<AppState>((set, get) => ({
   sftpCollapsed: false,
   rightPanelExpanded: false,
   transferWindowOpen: false,
-  commandInputOpen: false,
+  commandInputOpen: true,
   reconnectNonce: {},
   helpAnchor: null,
   settingsTab: "general",

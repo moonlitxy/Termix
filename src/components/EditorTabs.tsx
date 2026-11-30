@@ -8,6 +8,7 @@ import { promptDialog } from "../store/feedback";
 import { createSplitTab } from "../lib/tabs";
 import { useT } from "../lib/i18n";
 import { connButtonClass, toConnVisual } from "../lib/connectionStatus";
+import { appShortcutKey } from "../lib/shortcuts";
 import type { Session } from "../types";
 
 interface CtxMenu {
@@ -25,6 +26,8 @@ export function EditorTabs() {
   const addTab = useApp((s) => s.addTab);
   const updateTab = useApp((s) => s.updateTab);
   const requestReconnect = useApp((s) => s.requestReconnect);
+  const commandInputOpen = useApp((s) => s.commandInputOpen);
+  const setCommandInputOpen = useApp((s) => s.setCommandInputOpen);
   const sessions = useApp((s) => s.sessions);
   const groups = useApp((s) => s.groups);
   const [ctx, setCtx] = useState<CtxMenu | null>(null);
@@ -319,7 +322,19 @@ export function EditorTabs() {
           }}
           title={tab.title}
         >
-          <Icon name="terminal" size={13} />
+          <span
+            className={
+              "ds-dot ds-editortab__dot " +
+              (tab.status === "connected"
+                ? "ds-dot--success"
+                : tab.status === "connecting"
+                  ? "ds-dot--warning"
+                  : tab.status === "error"
+                    ? "ds-dot--error"
+                    : "ds-dot--muted")
+            }
+            aria-hidden="true"
+          />
           <span className="ds-editortab__title">{tab.title}</span>
           <span
             className="ds-editortab__close"
@@ -434,6 +449,17 @@ export function EditorTabs() {
       <div className="editor-tabs__spacer" />
       {activeTab && (
         <div className="editor-tabs__actions">
+          <button
+            className={"ds-btn ds-btn--tertiary ds-btn--icon" + (commandInputOpen ? " is-active" : "")}
+            type="button"
+            title={`${tr("tab.commandInput")} (${appShortcutKey("L")})`}
+            aria-label={tr("tab.commandInput")}
+            aria-controls="command-input"
+            aria-expanded={commandInputOpen}
+            onClick={() => setCommandInputOpen(!commandInputOpen)}
+          >
+            <Icon name="terminal" size={14} />
+          </button>
           <button
             className={
               "ds-btn ds-btn--tertiary ds-btn--icon " +

@@ -9,6 +9,7 @@ export function StatusBar() {
   const t = useT();
   const newSessionShortcut = appShortcutKey("T");
   const disconnectShortcut = appShortcutKey("D");
+  const commandInputShortcut = appShortcutKey("L");
   const tabs = useApp((s) => s.tabs);
   const activeTabId = useApp((s) => s.activeTabId);
   const transfers = useApp((s) => s.transfers);
@@ -88,6 +89,9 @@ export function StatusBar() {
             <span className="status-bar__transfer-count">{activeTransfers}</span>
           )}
         </button>
+        <span className="status-bar__shortcut">
+          {t("tab.commandInput")} <span className="ds-kbd">{commandInputShortcut}</span>
+        </span>
         <span className="status-bar__shortcut">
           {t("statusbar.terminal")} <span className="ds-kbd">{newSessionShortcut}</span> {t("statusbar.newSession")}
         </span>

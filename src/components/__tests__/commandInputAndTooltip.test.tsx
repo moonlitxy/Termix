@@ -75,6 +75,69 @@ describe("GlobalTooltip 与 CommandInput 交互回归", () => {
     expect(cmdInputSrc).toContain("cmdinput.execCmdTitle");
   });
 
+  it("命令输入条使用原型布局与焦点终端目标状态", () => {
+    expect(cmdInputSrc).toContain('className="command-input__input"');
+    expect(cmdInputSrc).toContain("command-input__target");
+    expect(cmdInputSrc).toContain("command-input__reconnect");
+    expect(cmdInputSrc).toContain('id="command-input"');
+    expect(cmdInputSrc).toContain("selectWorkspaceTargetTab");
+  });
+
+  it("命令输入条默认常驻显示而非隐藏", () => {
+    const appStoreSrc = readFileSync(join(process.cwd(), "src/store/app.ts"), "utf-8");
+    expect(appStoreSrc).toContain("commandInputOpen: true");
+    expect(appStoreSrc).not.toContain("commandInputOpen: false");
+  });
+
+  it("命令输入条使用居中悬浮胶囊样式", () => {
+    expect(cssSrc).toContain(".command-input-slot.has-terminal");
+    expect(cssSrc).toContain("width: min(820px, 100%);");
+    expect(cssSrc).toContain("height: 40px;");
+    expect(cssSrc).toContain("border-radius: var(--radius-full);");
+    expect(cssSrc).toContain("backdrop-filter: blur(14px);");
+    expect(cssSrc).not.toContain("inset 0 -2px 0 var(--border-brand)");
+    expect(cssSrc).not.toContain("border-bottom-color: var(--border-brand)");
+    expect(cmdInputSrc).toContain("command-input__kbd");
+    expect(cmdInputSrc).toContain('name="chevron-down"');
+    expect(tabsSrc).toContain("ds-editortab__dot");
+  });
+
+  it("断线状态不再使用红色视觉污染命令输入条", () => {
+    expect(cssSrc).toContain(".command-input.is-offline");
+    expect(cssSrc).toContain("border-color: var(--border-neutral-l2)");
+    expect(cssSrc).not.toContain(
+      "border-bottom-color: color-mix(in srgb, var(--status-error-default)"
+    );
+    expect(cmdInputSrc).toContain("cmdinput.offlineShort");
+    expect(cmdInputSrc).toContain("command-input__offline-label");
+  });
+
+  it("英文资源标签和 SFTP 工具栏留白保持可读布局", () => {
+    expect(cssSrc).toContain(
+      "grid-template-columns: minmax(38px, max-content) minmax(0, 1fr) 38px;"
+    );
+    expect(cssSrc).toContain(
+      "grid-template-columns: minmax(38px, max-content) minmax(0, 1fr);"
+    );
+    expect(cssSrc).toContain("padding: 0 0 0 4px;");
+    expect(cssSrc).toContain(".sftp-pathbar {\n  gap: 4px;\n  margin: 0;\n}");
+  });
+
+  it("输入框提示使用回车符号而不是 Enter 文案", () => {
+    const i18nSrc = readFileSync(join(process.cwd(), "src/lib/i18n.ts"), "utf-8");
+    expect(i18nSrc).toContain('"cmdinput.enterHint": "⏎ 执行"');
+    expect(i18nSrc).toContain('"cmdinput.enterHint": "⏎ to run"');
+    expect(i18nSrc).not.toContain('"cmdinput.enterHint": "Enter 执行"');
+    expect(i18nSrc).not.toContain('"cmdinput.enterHint": "Enter to run"');
+  });
+
+  it("历史键序与键盘可访问性对齐终端行为", () => {
+    expect(cmdInputSrc).toContain("histIdx < 0 ? 0 : Math.min(histIdx + 1");
+    expect(cmdInputSrc).toContain('role="listbox"');
+    expect(cmdInputSrc).toContain('role="option"');
+    expect(cmdInputSrc).toContain('tabIndex={0}');
+  });
+
   it("CommandInput 挂载时立即拉取历史且支持事件冒泡", () => {
     expect(cmdInputSrc).toContain("void reload();");
     expect(cmdInputSrc).toContain("{ bubbles: true }");
@@ -95,6 +158,12 @@ describe("GlobalTooltip 与 CommandInput 交互回归", () => {
     expect(tabsSrc).toContain("recentSessions");
     expect(tabsSrc).toContain('tr("tab.recentConnections")');
     expect(tabsSrc).toContain("openSessionTab");
+  });
+
+  it("标签栏提供命令输入条开关入口", () => {
+    expect(tabsSrc).toContain("commandInputOpen");
+    expect(tabsSrc).toContain("setCommandInputOpen");
+    expect(tabsSrc).toContain("tab.commandInput");
   });
 
   it("设置页使用左侧分类导航与右侧内容布局", () => {

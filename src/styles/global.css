@@ -1590,7 +1590,7 @@ a {
 
 .sidebar-stats__meta {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
+  grid-template-columns: minmax(38px, max-content) minmax(0, 1fr);
   align-items: center;
   column-gap: 6px;
   row-gap: 4px;
@@ -1620,7 +1620,7 @@ a {
 
 .sidebar-stat {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 38px;
+  grid-template-columns: minmax(38px, max-content) minmax(0, 1fr) 38px;
   grid-template-rows: 18px auto;
   column-gap: 8px;
   row-gap: 2px;
@@ -1634,6 +1634,10 @@ a {
 .sidebar-stat__label {
   grid-column: 1;
   grid-row: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sidebar-stat__track {
@@ -1873,7 +1877,7 @@ a {
 
 .sftp-toolbar {
   height: 36px;
-  padding: 0 12px;
+  padding: 0 0 0 4px;
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -1904,7 +1908,7 @@ a {
 
 .sftp-pathbar {
   gap: 4px;
-  margin: 0 2px;
+  margin: 0;
 }
 
 .sftp-toolbar__actions .ds-btn--secondary.ds-btn--sm {
@@ -2779,6 +2783,12 @@ button.sftp-head__cell {
   white-space: nowrap;
 }
 
+.ds-editortab__dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+}
+
 .ds-editortab__close {
   display: inline-flex;
   align-items: center;
@@ -3324,20 +3334,149 @@ button.sftp-head__cell {
 /* =========================================================================
    CommandInput
    ========================================================================= */
+.command-input-slot {
+  width: 100%;
+  padding: 6px 16px 10px;
+  display: flex;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.command-input-slot.has-terminal {
+  background: #0c0c0c;
+}
+
 .command-input {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 4px 8px;
-  background: var(--bg-base-secondary);
-  border-top: 1px solid var(--border-neutral-l1);
+  gap: 8px;
+  width: min(820px, 100%);
+  height: 40px;
+  margin: 0;
+  padding: 0 7px 0 10px;
+  background: rgba(24, 29, 36, 0.9);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border-neutral-l2);
+  border-radius: var(--radius-full);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
   flex-shrink: 0;
   position: relative;
+  transition:
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
-.command-input__field {
+[data-theme="light"] .command-input {
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow:
+    0 8px 24px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.command-input:focus-within {
+  border-color: rgba(10, 132, 255, 0.55);
+  box-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.4),
+    0 0 0 2px var(--bg-brand-popup);
+}
+
+.command-input.is-offline {
+  border-color: var(--border-neutral-l2);
+}
+
+.command-input.is-offline:focus-within {
+  border-color: var(--border-neutral-l3);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+}
+
+.command-input__target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  max-width: 124px;
+  padding: 0 9px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line);
+  color: var(--text-secondary);
+  font-size: var(--body-xs-font-size);
+  flex-shrink: 0;
+  background: var(--bg-overlay-l1);
+}
+
+.command-input__target:hover {
+  color: var(--text-default);
+  background: var(--bg-overlay-l2);
+}
+
+.command-input__target .ds-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.command-input__target-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-input__prompt {
+  color: var(--code-parameter);
+  font-family: var(--font-family-mono);
+  font-size: var(--body-md-font-size);
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.command-input.is-offline .command-input__prompt {
+  color: var(--text-tertiary);
+}
+
+.command-input__input {
   flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-default);
+  font-family: var(--font-family-mono);
+  font-size: var(--body-md-font-size);
+}
+
+.command-input__input::placeholder {
+  color: var(--text-tertiary);
+  font-family: var(--font-family-default);
+}
+
+.command-input__input:disabled {
+  cursor: not-allowed;
+}
+
+.command-input__input:disabled::placeholder {
+  color: var(--text-tertiary);
+}
+
+.command-input__clear {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.command-input__offline-label {
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 159, 10, 0.14);
+  color: var(--status-warning-default);
+  font-size: var(--body-xs-font-size);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .command-input__history {
@@ -3346,18 +3485,85 @@ button.sftp-head__cell {
   gap: 6px;
 }
 
+.command-input .ds-btn {
+  height: 26px;
+  border-radius: var(--radius-full);
+  font-size: var(--body-xs-font-size);
+  gap: 4px;
+  letter-spacing: 0;
+}
+
+.command-input .ds-btn--icon {
+  width: 26px;
+  padding: 0;
+}
+
+.command-input__exec,
+.command-input__history-btn,
+.command-input__reconnect {
+  padding: 0 11px;
+  box-shadow: none;
+}
+
+.command-input__reconnect {
+  color: var(--text-secondary);
+  background: var(--bg-overlay-l1);
+  border-color: var(--border-neutral-l2);
+}
+
+.command-input__reconnect:hover {
+  color: var(--text-default);
+  background: var(--bg-overlay-l2);
+  border-color: var(--border-neutral-l3);
+}
+
+.command-input__exec {
+  color: var(--text-onbrand);
+}
+
+.command-input__kbd {
+  font-family: var(--font-family-mono);
+  font-size: 10px;
+  font-variant-emoji: text;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.command-input__history-btn {
+  color: var(--text-secondary);
+  background: var(--bg-overlay-l1);
+  border-color: var(--border-neutral-l2);
+}
+
+.command-input__history-btn:hover {
+  color: var(--text-default);
+  background: var(--bg-overlay-l2);
+  border-color: var(--border-neutral-l3);
+}
+
+@media (max-width: 1080px) {
+  .command-input-slot {
+    padding-inline: 12px;
+  }
+
+  .command-input__target-name {
+    display: none;
+  }
+}
+
 .command-input__popover {
   position: absolute;
-  bottom: calc(100% + 4px);
-  right: 14px;
+  bottom: calc(100% + 8px);
+  right: 0;
   width: 440px;
-  max-width: calc(100vw - 28px);
+  max-width: min(440px, calc(100vw - 100px));
   max-height: 320px;
   overflow-y: auto;
-  background: var(--bg-base-tertiary);
-  border: 1px solid var(--border-neutral-l2);
-  border-radius: 3px;
-  box-shadow: var(--shadow-float);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-neutral-l3);
+  border-radius: var(--radius-14);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
   padding: 6px;
   z-index: 20;
 }
@@ -3379,8 +3585,8 @@ button.sftp-head__cell {
 }
 
 .command-input__popover-search {
-  height: 26px;
-  margin: 0 0 6px;
+  height: 28px;
+  margin: 0 0 7px;
 }
 
 .command-input__popover-search input {
@@ -3405,6 +3611,12 @@ button.sftp-head__cell {
 }
 
 .command-input__history-item:hover {
+  background: var(--bg-overlay-l2);
+}
+
+.command-input__history-item:focus-visible {
+  outline: 2px solid var(--border-brand);
+  outline-offset: -2px;
   background: var(--bg-overlay-l2);
 }
 

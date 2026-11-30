@@ -536,6 +536,7 @@ export default function App() {
               </div>
             )
           ) : null}
+          <CommandInput />
           {hasTabs && !sftpCollapsed && (
             <div
               className="workspace__panel-resizer"
@@ -578,7 +579,6 @@ export default function App() {
               </Suspense>
             </div>
           )}
-          <CommandInput />
         </div>
         {!isTerm && (
           <div className="workspace__activity" key={activity}>

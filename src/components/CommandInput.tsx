@@ -36,6 +36,7 @@ export function CommandInput() {
   const setOpen = useApp((s) => s.setCommandInputOpen);
   const activeTabId = useApp((s) => s.activeTabId);
   const tabs = useApp((s) => s.tabs);
+  const requestReconnect = useApp((s) => s.requestReconnect);
   const [value, setValue] = useState("");
   const [history, setHistory] = useState<CommandHistory[]>([]);
   const [histOpen, setHistOpen] = useState(false);
@@ -44,6 +45,7 @@ export function CommandInput() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const histSearchRef = useRef<HTMLInputElement>(null);
+  const historyBtnRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -54,13 +56,12 @@ export function CommandInput() {
   }, [open]);
 
   const tab = tabs.find((t) => t.id === activeTabId);
+  const target =
+    selectWorkspaceTargetTab(tabs, activeTabId, terminalRegistry.getFocus()) ?? tab;
 
   const execute = async (cmd: string) => {
     const command = cmd.trim();
     if (!command) return;
-    const target =
-      selectWorkspaceTargetTab(tabs, activeTabId, terminalRegistry.getFocus()) ??
-      tab;
     if (target?.connectionId && target.shellId) {
       await ipc.terminalWrite(target.connectionId, target.shellId, command + "\n");
       if (target.sessionId) {
@@ -79,7 +80,7 @@ export function CommandInput() {
 
   // 监听历史变更：终端直接输入、快捷命令等写入历史后，刷新 ↑↓ 与「历史」按钮的数据源
   useEffect(() => {
-    const sessionId = tab?.sessionId;
+    const sessionId = target?.sessionId;
     if (!sessionId) return;
     const reload = async () => {
       try {
@@ -96,13 +97,14 @@ export function CommandInput() {
       document.removeEventListener(HISTORY_CHANGED_EVENT, reload);
       window.removeEventListener(HISTORY_CHANGED_EVENT, reload);
     };
-  }, [tab?.sessionId]);
+  }, [target?.sessionId]);
 
   const toggleHistory = async () => {
     const next = !histOpen;
-    if (next && tab?.sessionId) {
+    if (next) setOpen(true);
+    if (next && target?.sessionId) {
       try {
-        const list = await ipc.historyList(tab.sessionId, HIST_LIMIT);
+        const list = await ipc.historyList(target.sessionId, HIST_LIMIT);
         setHistory(dedupHistory(list));
       } catch {
         setHistory([]);
@@ -158,7 +160,7 @@ export function CommandInput() {
     } else if (e.key === "ArrowUp") {
       if (history.length === 0) return;
       e.preventDefault();
-      const next = histIdx < 0 ? history.length - 1 : Math.max(0, histIdx - 1);
+      const next = histIdx < 0 ? 0 : Math.min(histIdx + 1, history.length - 1);
       setHistIdx(next);
       setValue(history[next]?.command ?? "");
     } else if (e.key === "ArrowDown") {
@@ -175,7 +177,9 @@ export function CommandInput() {
     }
   };
 
-  const disabled = !tab?.connectionId || !tab?.shellId;
+  const disabled = !target?.connectionId || !target?.shellId;
+  const connectionState = target?.status ?? "disconnected";
+  const hasVisibleTab = tabs.some((item) => !item.hidden);
 
   const filtered = histQuery.trim()
     ? history.filter((h) => h.command.includes(histQuery.trim()))
@@ -184,44 +188,103 @@ export function CommandInput() {
   if (!open) return null;
 
   return (
-    <div className="command-input">
-      <div className="ds-input command-input__field">
-        <span className="ds-input__icon">
-          <Icon name="terminal" size={14} />
-        </span>
-        <input
-          ref={inputRef}
-          type="text"
-          placeholder={t("cmdinput.placeholder")}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={onKeyDown}
-          disabled={disabled}
+    <div className={"command-input-slot" + (hasVisibleTab ? " has-terminal" : "")}>
+    <div
+      id="command-input"
+      className={"command-input" + (disabled ? " is-offline" : "")}
+      role="search"
+      aria-label={t("cmdinput.label")}
+    >
+      <div className="command-input__target" title={t("cmdinput.targetTitle")}>
+        <span
+          className={
+            "ds-dot " +
+            (connectionState === "connected"
+              ? "ds-dot--success"
+              : connectionState === "connecting"
+                ? "ds-dot--warning"
+                : "ds-dot--muted")
+          }
         />
+        <span className="command-input__target-name">{target?.title ?? "—"}</span>
       </div>
+      <span className="command-input__prompt" aria-hidden="true">$</span>
+      <input
+        ref={inputRef}
+        className="command-input__input"
+        type="text"
+        placeholder={disabled ? t("cmdinput.offlinePlaceholder") : t("cmdinput.placeholder")}
+        aria-label={t("cmdinput.label")}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={onKeyDown}
+        disabled={disabled}
+        autoComplete="off"
+        spellCheck={false}
+      />
+      {value && (
+        <button
+          className="ds-btn ds-btn--tertiary ds-btn--icon command-input__clear"
+          type="button"
+          title={t("cmdinput.clear")}
+          aria-label={t("cmdinput.clear")}
+          onClick={() => {
+            setValue("");
+            setHistIdx(-1);
+            inputRef.current?.focus();
+          }}
+        >
+          <Icon name="x" size={12} />
+        </button>
+      )}
+      {disabled && target && (
+        <>
+          <span className="command-input__offline-label">{t("cmdinput.offlineShort")}</span>
+          <button
+            className="ds-btn ds-btn--secondary command-input__reconnect"
+            type="button"
+            disabled={connectionState === "connecting"}
+            onClick={() => requestReconnect(target.id)}
+          >
+            <Icon name="zap" size={13} />
+            {t("tab.reconnectAction")}
+          </button>
+        </>
+      )}
       <button
-        className="ds-btn ds-btn--brand"
+        className="ds-btn ds-btn--brand command-input__exec"
         type="button"
         title={t("cmdinput.execTitle")}
         onClick={() => execute(value)}
         disabled={disabled}
+        aria-label={t("cmdinput.execTitle")}
       >
         <Icon name="send" size={13} />
         {t("cmdinput.exec")}
+        <span className="command-input__kbd" aria-hidden="true">↵</span>
       </button>
       <div className="command-input__history">
         <button
-          className="ds-btn ds-btn--secondary"
+          ref={historyBtnRef}
+          className="ds-btn ds-btn--secondary command-input__history-btn"
           type="button"
           title={t("cmdinput.historyTitle")}
           onClick={toggleHistory}
           disabled={disabled}
+          aria-expanded={histOpen}
+          aria-controls="command-history-popover"
         >
           <Icon name="clock" size={13} />
           {t("cmdinput.history")}
         </button>
         {histOpen && (
-          <div className="command-input__popover" ref={popoverRef}>
+          <div
+            className="command-input__popover"
+            id="command-history-popover"
+            ref={popoverRef}
+            role="dialog"
+            aria-label={t("cmdinput.historyTitle")}
+          >
             <div className="command-input__popover-head">
               <span className="command-input__popover-title">
                 {t("cmdinput.historyTitle2", { n: history.length })}
@@ -235,11 +298,18 @@ export function CommandInput() {
                 ref={histSearchRef}
                 type="text"
                 placeholder={t("cmdinput.searchPlaceholder")}
+                aria-label={t("cmdinput.searchPlaceholder")}
                 value={histQuery}
                 spellCheck={false}
                 onChange={(e) => setHistQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") setHistOpen(false);
+                  if (e.key === "Escape") {
+                    setHistOpen(false);
+                      window.setTimeout(() => historyBtnRef.current?.focus(), 0);
+                  } else if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    popoverRef.current?.querySelector<HTMLElement>(".command-input__history-item")?.focus();
+                  }
                 }}
               />
             </div>
@@ -248,12 +318,32 @@ export function CommandInput() {
                 {histQuery.trim() ? t("cmdinput.noMatch") : t("cmdinput.noHistory")}
               </div>
             ) : (
-              filtered.map((h) => (
+              <div role="listbox" aria-label={t("cmdinput.historyTitle")}>
+              {filtered.map((h) => (
                 <div
                   key={h.id}
                   className="command-input__history-item"
+                  role="option"
+                  tabIndex={0}
+                  aria-selected="false"
                   onClick={() => reuseCommand(h.command)}
                   title={t("cmdinput.reuseTitle")}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      reuseCommand(h.command);
+                    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                      e.preventDefault();
+                      const items = Array.from(e.currentTarget.parentElement?.children ?? []);
+                      const index = items.indexOf(e.currentTarget);
+                      const delta = e.key === "ArrowDown" ? 1 : -1;
+                      (items[(index + delta + items.length) % items.length] as HTMLElement | undefined)?.focus();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      setHistOpen(false);
+                      inputRef.current?.focus();
+                    }
+                  }}
                 >
                   <div className="command-input__history-main">
                     <span className="command-input__history-cmd">{h.command}</span>
@@ -283,19 +373,22 @@ export function CommandInput() {
                     </button>
                   </div>
                 </div>
-              ))
+              ))}
+            </div>
             )}
           </div>
         )}
       </div>
       <button
-        className="ds-btn ds-btn--tertiary ds-btn--icon"
+        className="ds-btn ds-btn--tertiary ds-btn--icon command-input__close"
         type="button"
         title={t("cmdinput.closeTitle")}
+        aria-label={t("cmdinput.closeTitle")}
         onClick={() => setOpen(false)}
       >
-        <Icon name="x" size={14} />
+        <Icon name="chevron-down" size={14} />
       </button>
+    </div>
     </div>
   );
 }
