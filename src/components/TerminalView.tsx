@@ -8,6 +8,7 @@ import { useApp } from "../store/app";
 import { isWindowsPlatform } from "../lib/windowControls";
 import { ipc, onConnectionStatus, HISTORY_CHANGED_EVENT } from "../lib/ipc";
 import { subscribeTerminalOutput } from "../lib/terminalOutput";
+import { highlightPrompt } from "../lib/terminalPrompt";
 import { terminalRegistry } from "../lib/terminalRegistry";
 import { confirmDialog } from "../store/feedback";
 import { loadSettings, SETTINGS_CHANGE_EVENT } from "../lib/settings";
@@ -28,9 +29,10 @@ const connectingTabs = new Set<string>();
 const TERMINAL_THEME = {
   background: "#0c0c0c",
   foreground: "#cccccc",
+  selectionForeground: "#ffffff",
   cursor: "#3fb950",
   cursorAccent: "#0c0c0c",
-  selectionBackground: "rgba(63,185,80,0.28)",
+  selectionBackground: "rgba(88,166,255,0.32)",
   black: "#0c0c0c",
   red: "#f85149",
   green: "#3fb950",
@@ -166,7 +168,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
     // 订阅终端输出：共享订阅按 tabId 分发，避免每个标签都处理全量事件
     unlisteners.push(
       subscribeTerminalOutput(tab.id, (e) => {
-        if (!cancelled) terminal.write(e.data);
+        if (!cancelled) terminal.write(highlightPrompt(e.data));
       })
     );
 

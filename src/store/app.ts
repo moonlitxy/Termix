@@ -188,7 +188,7 @@ export const useApp = create<AppState>((set, get) => ({
   sftpCollapsed: false,
   rightPanelExpanded: false,
   transferWindowOpen: false,
-  commandInputOpen: true,
+  commandInputOpen: false,
   reconnectNonce: {},
   helpAnchor: null,
   settingsTab: "general",

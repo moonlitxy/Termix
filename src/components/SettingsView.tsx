@@ -400,6 +400,20 @@ export function SettingsView() {
             </select>
           </div>
           <div className="st-hint">{t("st.languageHint")}</div>
+          <div className="st-row">
+            <label htmlFor="st-command-input-default">{t("st.commandInputDefault")}</label>
+            <div className="ds-check">
+              <input
+                id="st-command-input-default"
+                type="checkbox"
+                checked={settings.commandInputDefaultOpen}
+                onChange={(e) =>
+                  set({ commandInputDefaultOpen: e.target.checked })
+                }
+              />
+              <span className="ds-check__box" />
+            </div>
+          </div>
         </div>
 
         <div className="ds-card st-section" data-cat="security">

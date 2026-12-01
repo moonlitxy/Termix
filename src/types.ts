@@ -100,6 +100,7 @@ export interface SftpItem {
   isDir: boolean;
   size: number;
   mtime: number;
+  ctime: number;
   perms?: number;
   /** 数值 uid（服务端未返回时缺省） */
   uid?: number;

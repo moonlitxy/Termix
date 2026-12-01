@@ -3,7 +3,7 @@ import { sftpContextMenu } from "../sftpMenu";
 import type { SftpItem } from "../../types";
 
 function item(isDir: boolean, name = "x"): SftpItem {
-  return { name, path: "/home/" + name, isDir, size: isDir ? 0 : 1024, mtime: 0 };
+  return { name, path: "/home/" + name, isDir, size: isDir ? 0 : 1024, mtime: 0, ctime: 0 };
 }
 
 describe("sftpContextMenu", () => {

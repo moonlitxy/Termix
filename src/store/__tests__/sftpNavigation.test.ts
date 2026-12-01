@@ -13,12 +13,12 @@ import { useApp } from "../app";
 import type { SftpItem } from "../../types";
 
 const fastItems: SftpItem[] = [
-  { name: "a", path: "/tmp/a", isDir: true, size: 4096, mtime: 1 },
-  { name: "f.log", path: "/tmp/f.log", isDir: false, size: 12, mtime: 2 },
+  { name: "a", path: "/tmp/a", isDir: true, size: 4096, mtime: 1, ctime: 1 },
+  { name: "f.log", path: "/tmp/f.log", isDir: false, size: 12, mtime: 2, ctime: 2 },
 ];
 const enrichedItems: SftpItem[] = [
-  { name: "a", path: "/tmp/a", isDir: true, size: 987654, mtime: 1 },
-  { name: "f.log", path: "/tmp/f.log", isDir: false, size: 12, mtime: 2 },
+  { name: "a", path: "/tmp/a", isDir: true, size: 987654, mtime: 1, ctime: 1 },
+  { name: "f.log", path: "/tmp/f.log", isDir: false, size: 12, mtime: 2, ctime: 2 },
 ];
 
 describe("SFTP 页面交互：单击选中与双击进入", () => {

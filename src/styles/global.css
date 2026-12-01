@@ -1002,6 +1002,16 @@ a {
   min-width: 0;
 }
 
+.titlebar__avatar-hint {
+  margin-top: -2px;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .titlebar__avatar-name {
   display: inline-flex;
   align-items: center;
@@ -1620,7 +1630,7 @@ a {
 
 .sidebar-stat {
   display: grid;
-  grid-template-columns: minmax(38px, max-content) minmax(0, 1fr) 38px;
+  grid-template-columns: 28px minmax(0, 1fr) 38px;
   grid-template-rows: 18px auto;
   column-gap: 8px;
   row-gap: 2px;
@@ -2191,12 +2201,12 @@ a {
   text-align: center;
 }
 
-/* 六列网格：文件名 | 大小 | 类型 | 修改时间 | 权限 | 用户/组。
+/* 七列网格：文件名 | 大小 | 类型 | 修改时间 | 创建时间 | 权限 | 用户/组。
    文件名列吸收剩余宽度，数据列保持内容最小宽度，窗口变窄时由列表横向滚动兜底。 */
 .sftp-head,
 .sftp-row {
   display: grid;
-  grid-template-columns: minmax(var(--sftp-name), 1fr) var(--sftp-size) var(--sftp-type) var(--sftp-mtime) var(--sftp-perms) var(--sftp-owner);
+  grid-template-columns: minmax(var(--sftp-name), 1fr) var(--sftp-size) var(--sftp-type) var(--sftp-mtime) var(--sftp-ctime) var(--sftp-perms) var(--sftp-owner);
   gap: 8px;
   align-items: center;
   /* 列表左右已无外边距，这里仅留 6px 内边距，保证列内容贴边 */
@@ -2584,9 +2594,9 @@ button.sftp-head__cell {
   display: flex;
   align-items: stretch;
   gap: 3px;
-  height: 39px;
+  height: 35px;
   /* 左侧不留内边距：首个标签与终端/命令输入条左边界严格对齐 */
-  padding: 4px 0 0;
+  padding: 0;
   background: var(--surface-tabbar);
   border-bottom: 1px solid var(--tab-border);
   flex-shrink: 0;
@@ -3336,7 +3346,7 @@ button.sftp-head__cell {
    ========================================================================= */
 .command-input-slot {
   width: 100%;
-  padding: 6px 16px 10px;
+  padding: 2px 16px 4px;
   display: flex;
   justify-content: center;
   flex-shrink: 0;
@@ -3350,8 +3360,8 @@ button.sftp-head__cell {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: min(820px, 100%);
-  height: 40px;
+  width: min(1080px, calc(100% - 32px));
+  height: 32px;
   margin: 0;
   padding: 0 7px 0 10px;
   background: rgba(24, 29, 36, 0.9);
@@ -3391,51 +3401,6 @@ button.sftp-head__cell {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
 }
 
-.command-input__target {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  max-width: 124px;
-  padding: 0 9px;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--line);
-  color: var(--text-secondary);
-  font-size: var(--body-xs-font-size);
-  flex-shrink: 0;
-  background: var(--bg-overlay-l1);
-}
-
-.command-input__target:hover {
-  color: var(--text-default);
-  background: var(--bg-overlay-l2);
-}
-
-.command-input__target .ds-dot {
-  width: 6px;
-  height: 6px;
-}
-
-.command-input__target-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.command-input__prompt {
-  color: var(--code-parameter);
-  font-family: var(--font-family-mono);
-  font-size: var(--body-md-font-size);
-  font-weight: 600;
-  line-height: 1;
-  flex-shrink: 0;
-}
-
-.command-input.is-offline .command-input__prompt {
-  color: var(--text-tertiary);
-}
-
 .command-input__input {
   flex: 1;
   min-width: 0;
@@ -3462,8 +3427,8 @@ button.sftp-head__cell {
 }
 
 .command-input__clear {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border-radius: var(--radius-full);
   flex-shrink: 0;
@@ -3486,7 +3451,7 @@ button.sftp-head__cell {
 }
 
 .command-input .ds-btn {
-  height: 26px;
+  height: 24px;
   border-radius: var(--radius-full);
   font-size: var(--body-xs-font-size);
   gap: 4px;
@@ -3494,12 +3459,13 @@ button.sftp-head__cell {
 }
 
 .command-input .ds-btn--icon {
-  width: 26px;
+  width: 24px;
   padding: 0;
 }
 
 .command-input__exec,
 .command-input__history-btn,
+.command-input__snippet,
 .command-input__reconnect {
   padding: 0 11px;
   box-shadow: none;
@@ -3542,12 +3508,34 @@ button.sftp-head__cell {
   border-color: var(--border-neutral-l3);
 }
 
+.command-input__snippet {
+  color: var(--text-secondary);
+  background: var(--bg-overlay-l1);
+  border-color: var(--border-neutral-l2);
+}
+
+.command-input__snippet:hover {
+  color: var(--text-default);
+  background: var(--bg-overlay-l2);
+  border-color: var(--border-neutral-l3);
+}
+
+.command-input__snippet-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
 @media (max-width: 1080px) {
   .command-input-slot {
     padding-inline: 12px;
   }
 
-  .command-input__target-name {
+  .command-input__snippet,
+  .command-input__history-btn {
     display: none;
   }
 }
@@ -3556,8 +3544,7 @@ button.sftp-head__cell {
   position: absolute;
   bottom: calc(100% + 8px);
   right: 0;
-  width: 440px;
-  max-width: min(440px, calc(100vw - 100px));
+  width: min(680px, calc(100% - 16px));
   max-height: 320px;
   overflow-y: auto;
   background: var(--surface-panel);
@@ -4323,6 +4310,29 @@ button.sftp-head__cell {
 .upd-versions__old {
   font-size: var(--body-sm-font-size);
   color: var(--text-tertiary);
+}
+
+.upd-versions__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-overlay-l2);
+  color: var(--text-secondary);
+  font-family: var(--font-family-mono);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.upd-versions__badge--new {
+  background: var(--bg-brand-popup);
+  color: var(--status-primary-default);
+}
+
+.upd-source {
+  color: var(--text-tertiary);
+  font-size: var(--body-xs-font-size);
 }
 
 .upd-versions__arrow {
@@ -5168,6 +5178,21 @@ button.sftp-head__cell {
 .mon-ip-copy:hover {
   color: var(--text-default);
   background: var(--bg-overlay-l2);
+}
+
+.mon-ip-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 26px;
+  border-top: 1px solid var(--border-neutral-l1);
+  color: var(--bg-brand);
+  font-size: var(--body-xs-font-size);
+}
+
+.mon-ip-more:hover {
+  background: var(--bg-overlay-l1);
 }
 
 .mon-ip-empty {

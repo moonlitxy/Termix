@@ -41,6 +41,8 @@ export interface Settings {
   rightPanelExpanded: boolean;
   /** 悬浮传输窗口是否展开（用户手动开关的持久偏好） */
   transferWindowOpen: boolean;
+  /** 启动后是否默认展开底部命令输入框 */
+  commandInputDefaultOpen: boolean;
   sftpCollapsed: boolean;
   lastLocalPath: string;
   /** 软件更新通道：direct 直连（默认）/ mirror 镜像加速 / proxy 代理 */
@@ -70,6 +72,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sftpPanelRatio: 0.4,
   rightPanelExpanded: false,
   transferWindowOpen: false,
+  commandInputDefaultOpen: false,
   sftpCollapsed: false,
   lastLocalPath: "",
   updateMode: "direct",

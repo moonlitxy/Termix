@@ -21,6 +21,7 @@ pub struct SftpItem {
     pub is_dir: bool,
     pub size: u64,
     pub mtime: i64,
+    pub ctime: i64,
     pub perms: Option<u32>,
     /// 数值 uid（服务端未返回时为 None）
     pub uid: Option<u32>,
@@ -454,6 +455,7 @@ impl SftpService {
                 is_dir: meta.is_dir(),
                 size: meta.len(),
                 mtime: meta.mtime.unwrap_or(0) as i64,
+                ctime: 0,
                 perms: meta.permissions,
                 uid: meta.uid,
                 gid: meta.gid,
@@ -1960,6 +1962,12 @@ pub fn local_list(path: &str) -> Result<Vec<SftpItem>, String> {
             .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
+        let ctime = meta
+            .created()
+            .ok()
+            .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
         let mut path = PathBuf::from(path);
         path.push(&name);
         items.push(SftpItem {
@@ -1968,6 +1976,7 @@ pub fn local_list(path: &str) -> Result<Vec<SftpItem>, String> {
             is_dir: meta.is_dir(),
             size: meta.len(),
             mtime,
+            ctime,
             perms: None,
             uid: None,
             gid: None,
@@ -2436,6 +2445,7 @@ mod tests {
             is_dir,
             size: 0,
             mtime: 0,
+            ctime: 0,
             perms: None,
             uid: None,
             gid: None,

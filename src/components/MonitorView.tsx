@@ -29,6 +29,7 @@ export function MonitorView() {
   const activeTabId = useApp((s) => s.activeTabId);
   const [procs, setProcs] = useState<ProcInfo[]>([]);
   const [serverIps, setServerIps] = useState<ServerIpAddresses | null>(null);
+  const [showAllPrivateIps, setShowAllPrivateIps] = useState(false);
   const [ipLoading, setIpLoading] = useState(false);
 
   // ---- 指标数据统一来自共享监控数据源（与终端右侧资源监控同一份，单一轮询） ----
@@ -97,27 +98,45 @@ export function MonitorView() {
     }
   };
 
-  const renderIpRows = (items: ServerIpAddresses["private"] | ServerIpAddresses["public"]) =>
-    items.length > 0 ? (
-      items.map((item) => (
-        <div className="mon-ip-row" key={`${item.interface}-${item.address}`}>
-          <span className="mon-ip-row__label">
-            {item.interface} · {item.family}
-          </span>
-          <span className="mon-ip-row__value">{item.address}</span>
+  const renderIpRows = (items: ServerIpAddresses["private"] | ServerIpAddresses["public"]) => {
+    const isPrivateGroup = items === serverIps?.private;
+    const visibleItems =
+      isPrivateGroup && !showAllPrivateIps ? items.slice(0, 3) : items;
+
+    return items.length > 0 ? (
+      <>
+        {visibleItems.map((item) => (
+          <div className="mon-ip-row" key={`${item.interface}-${item.address}`}>
+            <span className="mon-ip-row__label">
+              {item.interface} · {item.family}
+            </span>
+            <span className="mon-ip-row__value">{item.address}</span>
+            <button
+              className="mon-ip-copy"
+              type="button"
+              title={t("common.copy")}
+              onClick={() => void copyIp(item.address)}
+            >
+              <Icon name="copy" size={12} />
+            </button>
+          </div>
+        ))}
+        {isPrivateGroup && items.length > 3 && (
           <button
-            className="mon-ip-copy"
+            className="mon-ip-more"
             type="button"
-            title={t("common.copy")}
-            onClick={() => void copyIp(item.address)}
+            onClick={() => setShowAllPrivateIps((current) => !current)}
           >
-            <Icon name="copy" size={12} />
+            {showAllPrivateIps
+              ? t("common.showLess")
+              : t("mon.privateIpMore", { n: items.length - 3 })}
           </button>
-        </div>
-      ))
+        )}
+      </>
     ) : (
       <div className="mon-ip-empty">{t("mon.noData")}</div>
     );
+  };
 
   if (!connectionId) {
     return (

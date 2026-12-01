@@ -69,16 +69,15 @@ export function UpdateDialog() {
         </div>
 
         <div className="dialog__field upd-versions">
-          <span className="upd-versions__old">{t("update.current", { ver: info.currentVersion })}</span>
+          <span className="upd-versions__badge">{info.currentVersion}</span>
           <span className="upd-versions__arrow">
             <Icon name="arrow-right-to-line" size={14} />
           </span>
-          <span className="upd-versions__new">{t("update.newVersion", { ver: info.latestVersion })}</span>
+          <span className="upd-versions__badge upd-versions__badge--new">{info.latestVersion}</span>
         </div>
 
         <div className="dialog__field">
-          <div className="dialog__field-label">{t("update.source")}</div>
-          <div className="upd-notes">{describeUpdateSource(info.source)}</div>
+          <div className="upd-source">{describeUpdateSource(info.source)}</div>
         </div>
 
         <div className="dialog__field">

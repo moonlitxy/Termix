@@ -184,6 +184,10 @@ export default function App() {
     useApp.setState({ transferWindowOpen: loadSettings().transferWindowOpen });
   }, []);
 
+  useEffect(() => {
+    useApp.setState({ commandInputOpen: loadSettings().commandInputDefaultOpen });
+  }, []);
+
   // 文件面板跟随当前激活标签或分屏中最近聚焦的终端；上下文被清空时也会自动重绑。
   useEffect(() => {
     const syncSftpContext = () => {
@@ -536,7 +540,7 @@ export default function App() {
               </div>
             )
           ) : null}
-          <CommandInput />
+          {hasTabs && <CommandInput />}
           {hasTabs && !sftpCollapsed && (
             <div
               className="workspace__panel-resizer"

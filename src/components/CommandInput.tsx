@@ -7,6 +7,7 @@ import { scheduleRemoteCwdSync } from "../lib/shellCommand";
 import { terminalRegistry } from "../lib/terminalRegistry";
 import { selectWorkspaceTargetTab } from "../lib/workspaceTarget";
 import type { CommandHistory } from "../types";
+import type { Snippet } from "../types";
 
 /** 历史列表最大条数（完整展示当前会话输入过的所有命令） */
 const HIST_LIMIT = 200;
@@ -42,6 +43,9 @@ export function CommandInput() {
   const [histOpen, setHistOpen] = useState(false);
   const [histIdx, setHistIdx] = useState(-1);
   const [histQuery, setHistQuery] = useState("");
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [snippets, setSnippets] = useState<Snippet[]>([]);
+  const [snippetQuery, setSnippetQuery] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const histSearchRef = useRef<HTMLInputElement>(null);
@@ -115,6 +119,36 @@ export function CommandInput() {
     setHistOpen(next);
   };
 
+  const toggleSnippets = async () => {
+    const next = !snippetsOpen;
+    if (next) {
+      try {
+        setSnippets(await ipc.snippetList());
+      } catch {
+        setSnippets([]);
+      }
+      setSnippetQuery("");
+    }
+    setSnippetsOpen(next);
+  };
+
+  const sendSnippet = async (command: string) => {
+    const vars = [...command.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)].map(
+      (m) => m[1]
+    );
+    let finalCommand = command;
+    for (const variable of vars) {
+      const value = window.prompt(`填写变量 ${variable}`, "");
+      if (value === null) return;
+      finalCommand = finalCommand.replace(
+        new RegExp(`\\{\\{\\s*${variable}\\s*\\}\\}`, "g"),
+        value
+      );
+    }
+    await execute(finalCommand);
+    setSnippetsOpen(false);
+  };
+
   // 点选历史命令：填入输入框供确认/修改后复用，而非立即执行
   const reuseCommand = (cmd: string) => {
     setValue(cmd);
@@ -179,8 +213,6 @@ export function CommandInput() {
 
   const disabled = !target?.connectionId || !target?.shellId;
   const connectionState = target?.status ?? "disconnected";
-  const hasVisibleTab = tabs.some((item) => !item.hidden);
-
   const filtered = histQuery.trim()
     ? history.filter((h) => h.command.includes(histQuery.trim()))
     : history;
@@ -188,27 +220,13 @@ export function CommandInput() {
   if (!open) return null;
 
   return (
-    <div className={"command-input-slot" + (hasVisibleTab ? " has-terminal" : "")}>
+    <div className="command-input-slot has-terminal">
     <div
       id="command-input"
       className={"command-input" + (disabled ? " is-offline" : "")}
       role="search"
       aria-label={t("cmdinput.label")}
     >
-      <div className="command-input__target" title={t("cmdinput.targetTitle")}>
-        <span
-          className={
-            "ds-dot " +
-            (connectionState === "connected"
-              ? "ds-dot--success"
-              : connectionState === "connecting"
-                ? "ds-dot--warning"
-                : "ds-dot--muted")
-          }
-        />
-        <span className="command-input__target-name">{target?.title ?? "—"}</span>
-      </div>
-      <span className="command-input__prompt" aria-hidden="true">$</span>
       <input
         ref={inputRef}
         className="command-input__input"
@@ -237,6 +255,68 @@ export function CommandInput() {
           <Icon name="x" size={12} />
         </button>
       )}
+      <button
+        className="ds-btn ds-btn--secondary command-input__snippet"
+        type="button"
+        title={t("sftp.quickCmd")}
+        aria-label={t("sftp.quickCmdTitle")}
+        onClick={() => void toggleSnippets()}
+        aria-expanded={snippetsOpen}
+      >
+        <Icon name="terminal" size={13} />
+        {t("sftp.quickCmdTitle")}
+      </button>
+      {snippetsOpen && (
+        <div className="command-input__popover" role="dialog" aria-label={t("sftp.quickCmdTitle")}>
+          <div className="command-input__popover-head">
+            <span className="command-input__popover-title">{t("sftp.quickCmdTitle")}</span>
+          </div>
+          <div className="ds-input command-input__popover-search">
+            <span className="ds-input__icon">
+              <Icon name="search" size={12} />
+            </span>
+            <input
+              type="text"
+              placeholder={t("sftp.searchCmdPh")}
+              aria-label={t("sftp.searchCmdPh")}
+              value={snippetQuery}
+              spellCheck={false}
+              onChange={(e) => setSnippetQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setSnippetsOpen(false);
+              }}
+            />
+          </div>
+          {snippets.filter((snippet) =>
+            snippet.title.includes(snippetQuery.trim()) ||
+            snippet.command.includes(snippetQuery.trim())
+          ).length === 0 ? (
+            <div className="command-input__popover-empty">{t("sftp.noSnippet")}</div>
+          ) : (
+            <div role="listbox" aria-label={t("sftp.quickCmdTitle")}>
+              {snippets
+                .filter((snippet) =>
+                  snippet.title.includes(snippetQuery.trim()) ||
+                  snippet.command.includes(snippetQuery.trim())
+                )
+                .map((snippet) => (
+                  <button
+                    key={snippet.id}
+                    className="command-input__history-item command-input__snippet-item"
+                    type="button"
+                    role="option"
+                    onClick={() => void sendSnippet(snippet.command)}
+                  >
+                    <div className="command-input__history-main">
+                      <span className="command-input__history-cmd">{snippet.title}</span>
+                      <span className="command-input__history-time">{snippet.command}</span>
+                    </div>
+                  </button>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
       {disabled && target && (
         <>
           <span className="command-input__offline-label">{t("cmdinput.offlineShort")}</span>
@@ -261,7 +341,6 @@ export function CommandInput() {
       >
         <Icon name="send" size={13} />
         {t("cmdinput.exec")}
-        <span className="command-input__kbd" aria-hidden="true">↵</span>
       </button>
       <div className="command-input__history">
         <button
@@ -386,7 +465,7 @@ export function CommandInput() {
         aria-label={t("cmdinput.closeTitle")}
         onClick={() => setOpen(false)}
       >
-        <Icon name="chevron-down" size={14} />
+        <Icon name="chevron-down" size={16} />
       </button>
     </div>
     </div>

@@ -1642,7 +1642,8 @@ fn parse_server_ips(output: &str) -> (Vec<ServerIpInfo>, Vec<ServerIpInfo>) {
 
     let mut seen = std::collections::HashSet::new();
     private_ips.retain(|item| seen.insert(item.address.clone()));
-    public_ips.retain(|item| seen.insert(item.address.clone()));
+    let mut public_seen = std::collections::HashSet::new();
+    public_ips.retain(|item| public_seen.insert(item.address.clone()));
     (private_ips, public_ips)
 }
 
@@ -1656,8 +1657,16 @@ echo PRIVATE
 (ip -o -4 addr show scope global 2>/dev/null || true) | awk '{print $2, $4}' | cut -d/ -f1
 (ip -o -6 addr show scope global 2>/dev/null || true) | awk '{print $2, $4}' | cut -d/ -f1
 echo PUBLIC
-for cmd in "curl -4 -sS --max-time 3 https://api.ipify.org" "curl -4 -sS --max-time 3 https://ifconfig.me/ip"; do
-  value=$(eval "$cmd" 2>/dev/null | tr -d '\r\n')
+for cmd in \
+  "command -v curl >/dev/null && curl -4 -sS --max-time 3 https://api.ipify.org" \
+  "command -v curl >/dev/null && curl -4 -sS --max-time 3 https://ifconfig.me/ip" \
+  "command -v curl >/dev/null && curl -4 -sS --max-time 3 https://icanhazip.com" \
+  "command -v curl >/dev/null && curl -4 -sS --max-time 3 https://checkip.amazonaws.com" \
+  "command -v curl >/dev/null && curl -4 -sS --max-time 3 https://ipinfo.io/ip" \
+  "command -v wget >/dev/null && wget -4 -qO- --timeout=3 https://api.ipify.org" \
+  "command -v wget >/dev/null && wget -4 -qO- --timeout=3 https://ifconfig.me/ip"; do
+  [ -z "$cmd" ] && continue
+  value=$(eval "$cmd" 2>/dev/null | head -n 1 | tr -d '\r\n\t ')
   case "$value" in
     [0-9]*.[0-9]*.[0-9]*.[0-9]*) echo "wan $value"; break ;;
   esac
@@ -1886,6 +1895,15 @@ mod tests {
         assert_eq!(public_ips.len(), 1);
         assert_eq!(public_ips[0].address, "47.98.123.45");
         assert_eq!(public_ips[0].interface, "wan");
+    }
+
+    #[test]
+    fn parse_server_ips_keeps_public_ip_with_private_duplicate() {
+        let output = "PRIVATE\ndocker0 47.98.123.45\nPUBLIC\nwan 47.98.123.45\n";
+        let (private_ips, public_ips) = parse_server_ips(output);
+        assert_eq!(private_ips.len(), 1);
+        assert_eq!(public_ips.len(), 1);
+        assert_eq!(public_ips[0].address, "47.98.123.45");
     }
 
     #[test]

@@ -106,7 +106,7 @@ function cmpField(a: SftpItem, b: SftpItem, key: SortKey): number {
 
 // ---- 列宽（分隔线拖动调整 / 内容自适应） ----
 
-type ColKey = "name" | "size" | "type" | "mtime" | "perms" | "owner";
+type ColKey = "name" | "size" | "type" | "mtime" | "ctime" | "perms" | "owner";
 
 const COL_MIN: Record<ColKey, number> = {
   name: 140,
@@ -116,6 +116,7 @@ const COL_MIN: Record<ColKey, number> = {
   // 必须完整显示，最小宽度按内容 + cell 内边距/边框计算，不足时横向滚动而非截断。
   // mtime 需给 16 个等宽字符留足空间，136px 可完整显示并保留右侧分隔线间距。
   mtime: 136,
+  ctime: 136,
   perms: 88,
   owner: 72,
 };
@@ -125,6 +126,7 @@ const DEFAULT_WIDTHS: Record<ColKey, number> = {
   size: 72,
   type: 44,
   mtime: 140,
+  ctime: 140,
   perms: 88,
   owner: 80,
 };
@@ -144,12 +146,14 @@ function autoFitCols(items: SftpItem[]): Record<ColKey, number> {
   let nameW = 76;
   let sizeW = 40;
   let mtimeW = 76;
+  let ctimeW = 76;
   let permsW = 40;
   let ownerW = 56;
   for (const it of items) {
     nameW = Math.max(nameW, textWidth(it.name, NAME_FS) + 30);
     sizeW = Math.max(sizeW, textWidth(formatSize(it.size), CELL_FS) + CELL_PAD);
     mtimeW = Math.max(mtimeW, textWidth(formatMtime(it.mtime), CELL_FS, true) + CELL_PAD);
+    ctimeW = Math.max(ctimeW, textWidth(formatMtime(it.ctime), CELL_FS, true) + CELL_PAD);
     permsW = Math.max(permsW, textWidth(formatPerms(it.perms, it.isDir), CELL_FS, true) + CELL_PAD);
     ownerW = Math.max(ownerW, textWidth(formatOwner(it), CELL_FS) + CELL_PAD);
   }
@@ -158,6 +162,7 @@ function autoFitCols(items: SftpItem[]): Record<ColKey, number> {
     size: clamp(sizeW, COL_MIN.size, 96),
     type: 44,
     mtime: clamp(mtimeW, COL_MIN.mtime, 150),
+    ctime: clamp(ctimeW, COL_MIN.ctime, 150),
     perms: clamp(permsW, COL_MIN.perms, 92),
     owner: clamp(ownerW, COL_MIN.owner, 130),
   };
@@ -1113,6 +1118,7 @@ export function SftpView() {
     "--sftp-size": widths.size + "px",
     "--sftp-type": widths.type + "px",
     "--sftp-mtime": widths.mtime + "px",
+    "--sftp-ctime": widths.ctime + "px",
     "--sftp-perms": widths.perms + "px",
     "--sftp-owner": widths.owner + "px",
   } as React.CSSProperties;
@@ -1437,6 +1443,13 @@ export function SftpView() {
                 onPointerDown={(e) => startResize(e, "mtime")}
               />
             </button>
+            <span className="sftp-head__cell">
+              创建时间
+              <span
+                className="sftp-resizer"
+                onPointerDown={(e) => startResize(e, "ctime")}
+              />
+            </span>
             <button
               type="button"
               className={
@@ -1538,6 +1551,9 @@ export function SftpView() {
                 </span>
                 <span className="sftp-row__cell sftp-row__cell--time">
                   {formatMtime(it.mtime)}
+                </span>
+                <span className="sftp-row__cell sftp-row__cell--time">
+                  {formatMtime(it.ctime)}
                 </span>
                 <span className="sftp-row__cell sftp-row__cell--perms">
                   {formatPerms(it.perms, it.isDir)}

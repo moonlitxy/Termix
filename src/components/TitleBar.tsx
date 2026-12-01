@@ -255,6 +255,7 @@ export function TitleBar() {
                         </button>
                       )}
                     </div>
+                    <div className="titlebar__avatar-hint">{t("avatar.hint")}</div>
                   </div>
                 </div>
 

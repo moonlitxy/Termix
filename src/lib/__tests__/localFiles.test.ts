@@ -3,7 +3,7 @@ import { filterLocalItems, sortLocalItems } from "../localFiles";
 import type { SftpItem } from "../../types";
 
 function item(name: string, isDir = false): SftpItem {
-  return { name, path: `/tmp/${name}`, isDir, size: 0, mtime: 0 };
+  return { name, path: `/tmp/${name}`, isDir, size: 0, mtime: 0, ctime: 0 };
 }
 
 describe("sortLocalItems", () => {

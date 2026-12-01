@@ -77,29 +77,45 @@ describe("GlobalTooltip 与 CommandInput 交互回归", () => {
 
   it("命令输入条使用原型布局与焦点终端目标状态", () => {
     expect(cmdInputSrc).toContain('className="command-input__input"');
-    expect(cmdInputSrc).toContain("command-input__target");
     expect(cmdInputSrc).toContain("command-input__reconnect");
     expect(cmdInputSrc).toContain('id="command-input"');
     expect(cmdInputSrc).toContain("selectWorkspaceTargetTab");
   });
 
-  it("命令输入条默认常驻显示而非隐藏", () => {
+  it("命令输入条默认关闭，由设置项控制启动展示", () => {
     const appStoreSrc = readFileSync(join(process.cwd(), "src/store/app.ts"), "utf-8");
-    expect(appStoreSrc).toContain("commandInputOpen: true");
-    expect(appStoreSrc).not.toContain("commandInputOpen: false");
+    expect(appStoreSrc).toContain("commandInputOpen: false");
+    const appSrc = readFileSync(join(process.cwd(), "src/App.tsx"), "utf-8");
+    expect(appSrc).toContain("commandInputOpen: loadSettings().commandInputDefaultOpen");
+    const settingsSrc = readFileSync(join(process.cwd(), "src/components/SettingsView.tsx"), "utf-8");
+    expect(settingsSrc).toContain("commandInputDefaultOpen");
+  });
+
+  it("未连接空态隐藏命令输入条且图标使用品牌色", () => {
+    expect(appSrc).toContain("{hasTabs && <CommandInput />}");
+    expect(terminalSrc).not.toContain('name="terminal" size={28}');
   });
 
   it("命令输入条使用居中悬浮胶囊样式", () => {
     expect(cssSrc).toContain(".command-input-slot.has-terminal");
-    expect(cssSrc).toContain("width: min(820px, 100%);");
-    expect(cssSrc).toContain("height: 40px;");
+    expect(cssSrc).toContain("width: min(1080px, calc(100% - 32px));");
+    expect(cssSrc).toContain("height: 32px;");
     expect(cssSrc).toContain("border-radius: var(--radius-full);");
     expect(cssSrc).toContain("backdrop-filter: blur(14px);");
     expect(cssSrc).not.toContain("inset 0 -2px 0 var(--border-brand)");
     expect(cssSrc).not.toContain("border-bottom-color: var(--border-brand)");
-    expect(cmdInputSrc).toContain("command-input__kbd");
     expect(cmdInputSrc).toContain('name="chevron-down"');
     expect(tabsSrc).toContain("ds-editortab__dot");
+  });
+
+  it("命令输入条提供快捷命令入口且移除主机芯片与提示符", () => {
+    expect(cmdInputSrc).toContain("command-input__snippet");
+    expect(cmdInputSrc).toContain('t("sftp.quickCmdTitle")');
+    expect(cmdInputSrc).toContain("toggleSnippets");
+    expect(cmdInputSrc).toContain('t("sftp.searchCmdPh")');
+    expect(cmdInputSrc).not.toContain("command-input__target");
+    expect(cmdInputSrc).not.toContain("command-input__prompt");
+    expect(cssSrc).toContain("width: min(680px, calc(100% - 16px));");
   });
 
   it("断线状态不再使用红色视觉污染命令输入条", () => {
@@ -114,7 +130,7 @@ describe("GlobalTooltip 与 CommandInput 交互回归", () => {
 
   it("英文资源标签和 SFTP 工具栏留白保持可读布局", () => {
     expect(cssSrc).toContain(
-      "grid-template-columns: minmax(38px, max-content) minmax(0, 1fr) 38px;"
+      "grid-template-columns: 28px minmax(0, 1fr) 38px;"
     );
     expect(cssSrc).toContain(
       "grid-template-columns: minmax(38px, max-content) minmax(0, 1fr);"
