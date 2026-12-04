@@ -3,33 +3,18 @@ import { Icon } from "./Icon";
 import { useT } from "../lib/i18n";
 import { useApp } from "../store/app";
 import { ipc, HISTORY_CHANGED_EVENT } from "../lib/ipc";
+import {
+  formatHistoryTime,
+  HISTORY_RETENTION_LIMIT,
+  sortHistoryDesc,
+} from "../lib/history";
+import { filterQuickSnippets } from "../lib/quickSnippets";
 import { scheduleRemoteCwdSync } from "../lib/shellCommand";
 import { terminalRegistry } from "../lib/terminalRegistry";
 import { selectWorkspaceTargetTab } from "../lib/workspaceTarget";
+import { toast } from "../store/feedback";
 import type { CommandHistory } from "../types";
 import type { Snippet } from "../types";
-
-/** 历史列表最大条数（完整展示当前会话输入过的所有命令） */
-const HIST_LIMIT = 200;
-
-function formatTime(ts: number): string {
-  const d = new Date(ts);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return hh + ":" + mm;
-}
-
-/** 按最近时间去重：同一条命令只保留最近一次（列表已按 executedAt 降序） */
-function dedupHistory(list: CommandHistory[]): CommandHistory[] {
-  const seen = new Set<string>();
-  const out: CommandHistory[] = [];
-  for (const h of list) {
-    if (seen.has(h.command)) continue;
-    seen.add(h.command);
-    out.push(h);
-  }
-  return out;
-}
 
 export function CommandInput() {
   const t = useT();
@@ -37,6 +22,7 @@ export function CommandInput() {
   const setOpen = useApp((s) => s.setCommandInputOpen);
   const activeTabId = useApp((s) => s.activeTabId);
   const tabs = useApp((s) => s.tabs);
+  const sessions = useApp((s) => s.sessions);
   const requestReconnect = useApp((s) => s.requestReconnect);
   const [value, setValue] = useState("");
   const [history, setHistory] = useState<CommandHistory[]>([]);
@@ -47,6 +33,7 @@ export function CommandInput() {
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   const [snippetQuery, setSnippetQuery] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [addingHistoryId, setAddingHistoryId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const histSearchRef = useRef<HTMLInputElement>(null);
   const historyBtnRef = useRef<HTMLButtonElement>(null);
@@ -62,6 +49,9 @@ export function CommandInput() {
   const tab = tabs.find((t) => t.id === activeTabId);
   const target =
     selectWorkspaceTargetTab(tabs, activeTabId, terminalRegistry.getFocus()) ?? tab;
+  const currentGroupId = sessions.find(
+    (session) => session.id === target?.sessionId
+  )?.groupId;
 
   const execute = async (cmd: string) => {
     const command = cmd.trim();
@@ -88,8 +78,8 @@ export function CommandInput() {
     if (!sessionId) return;
     const reload = async () => {
       try {
-        const list = await ipc.historyList(sessionId, HIST_LIMIT);
-        setHistory(dedupHistory(list));
+        const list = await ipc.historyList(sessionId, HISTORY_RETENTION_LIMIT);
+        setHistory(sortHistoryDesc(list));
       } catch {
         /* ignore */
       }
@@ -108,8 +98,11 @@ export function CommandInput() {
     if (next) setOpen(true);
     if (next && target?.sessionId) {
       try {
-        const list = await ipc.historyList(target.sessionId, HIST_LIMIT);
-        setHistory(dedupHistory(list));
+        const list = await ipc.historyList(
+          target.sessionId,
+          HISTORY_RETENTION_LIMIT
+        );
+        setHistory(sortHistoryDesc(list));
       } catch {
         setHistory([]);
       }
@@ -169,6 +162,33 @@ export function CommandInput() {
     }
   };
 
+  const addToSnippets = async (
+    e: React.MouseEvent,
+    cmd: string,
+    id: string
+  ) => {
+    e.stopPropagation();
+    if (addingHistoryId) return;
+    setAddingHistoryId(id);
+    try {
+      const title = cmd.length > 80 ? cmd.slice(0, 77) + "..." : cmd;
+      await ipc.snippetCreate({
+        title,
+        command: cmd,
+        variables: "[]",
+        groupId: currentGroupId,
+      });
+      toast.success(t("cmdinput.addSnippetDone"));
+      if (snippetsOpen) {
+        setSnippets(await ipc.snippetList());
+      }
+    } catch (error) {
+      toast.error(String(error));
+    } finally {
+      setAddingHistoryId(null);
+    }
+  };
+
   const executeFromHistory = async (e: React.MouseEvent, cmd: string) => {
     e.stopPropagation();
     await execute(cmd);
@@ -216,6 +236,11 @@ export function CommandInput() {
   const filtered = histQuery.trim()
     ? history.filter((h) => h.command.includes(histQuery.trim()))
     : history;
+  const visibleSnippets = filterQuickSnippets(
+    snippets,
+    currentGroupId,
+    snippetQuery
+  );
 
   if (!open) return null;
 
@@ -287,19 +312,11 @@ export function CommandInput() {
               }}
             />
           </div>
-          {snippets.filter((snippet) =>
-            snippet.title.includes(snippetQuery.trim()) ||
-            snippet.command.includes(snippetQuery.trim())
-          ).length === 0 ? (
+          {visibleSnippets.length === 0 ? (
             <div className="command-input__popover-empty">{t("sftp.noSnippet")}</div>
           ) : (
             <div role="listbox" aria-label={t("sftp.quickCmdTitle")}>
-              {snippets
-                .filter((snippet) =>
-                  snippet.title.includes(snippetQuery.trim()) ||
-                  snippet.command.includes(snippetQuery.trim())
-                )
-                .map((snippet) => (
+              {visibleSnippets.map((snippet) => (
                   <button
                     key={snippet.id}
                     className="command-input__history-item command-input__snippet-item"
@@ -427,7 +444,7 @@ export function CommandInput() {
                   <div className="command-input__history-main">
                     <span className="command-input__history-cmd">{h.command}</span>
                     <span className="command-input__history-time">
-                      {formatTime(h.executedAt)}
+                      {formatHistoryTime(h.executedAt)}
                     </span>
                   </div>
                   <div className="command-input__history-actions">
@@ -439,6 +456,16 @@ export function CommandInput() {
                     >
                       <Icon name={copiedId === h.id ? "check-circle" : "copy"} size={11} />
                       {copiedId === h.id ? t("cmdinput.copied") : t("common.copy")}
+                    </button>
+                    <button
+                      type="button"
+                      className="ds-btn ds-btn--xs ds-btn--secondary command-input__history-action-btn"
+                      title={t("cmdinput.addSnippetTitle")}
+                      disabled={addingHistoryId === h.id}
+                      onClick={(e) => void addToSnippets(e, h.command, h.id)}
+                    >
+                      <Icon name="plus" size={11} />
+                      {t("cmdinput.addSnippet")}
                     </button>
                     <button
                       type="button"

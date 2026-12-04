@@ -20,6 +20,10 @@ export function copyShortcutKey(): string {
   return isWindowsPlatform() ? "Ctrl+C" : "⌘C";
 }
 
+export function pasteShortcutKey(): string {
+  return isWindowsPlatform() ? "Ctrl+V" : "⌘V";
+}
+
 export function zoomShortcutLabel(): string {
   return isWindowsPlatform() ? "Ctrl + / -" : "⌘ + / -";
 }

@@ -17,6 +17,12 @@ import {
   transferLocation,
   transferPercent,
 } from "../lib/transfer";
+import {
+  clampTransferPillPosition,
+  loadTransferPillPosition,
+  saveTransferPillPosition,
+  type TransferPillPosition,
+} from "../lib/transferPill";
 import type { TransferTask } from "../types";
 
 interface FloatLayout {
@@ -115,7 +121,15 @@ export function TransferWindow() {
   const [clearing, setClearing] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [menu, setMenu] = useState<TransferMenuState | null>(null);
+  const [pillPosition, setPillPosition] = useState<TransferPillPosition | null>(
+    () => loadTransferPillPosition()
+  );
+  const [pillDragging, setPillDragging] = useState(false);
+  const [pillMenu, setPillMenu] = useState<{ x: number; y: number } | null>(
+    null
+  );
   const rootRef = useRef<HTMLDivElement>(null);
+  const pillRef = useRef<HTMLButtonElement>(null);
   const layoutRef = useRef<FloatLayout | null>(null);
   const dragRef = useRef<{
     mode: DragMode;
@@ -123,18 +137,74 @@ export function TransferWindow() {
     startY: number;
     start: FloatLayout;
   } | null>(null);
+  const pillDragRef = useRef<{
+    startX: number;
+    startY: number;
+    start: TransferPillPosition;
+    last: TransferPillPosition;
+    moved: boolean;
+  } | null>(null);
+  const suppressPillClickRef = useRef(false);
   const lastRetryRef = useRef(0);
 
   const activeCount = transfers.filter(isTransferActive).length;
   const downloadDir = appPaths?.downloadDir || localPath;
+  const hasPillPosition = pillPosition !== null;
 
   useEffect(() => {
     layoutRef.current = layout;
   }, [layout]);
 
   useEffect(() => {
-    if (!open) setMenu(null);
+    if (!open) {
+      setMenu(null);
+    } else {
+      setPillMenu(null);
+    }
   }, [open]);
+
+  useEffect(() => {
+    if (transfers.length === 0) setPillMenu(null);
+  }, [transfers.length]);
+
+  useEffect(() => {
+    if (!pillMenu) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPillMenu(null);
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [pillMenu]);
+
+  // 持久化位置也要随工作区尺寸变化重新夹紧，避免缩窗后按钮跑到可视区外。
+  useEffect(() => {
+    if (open || transfers.length === 0 || !pillPosition) return;
+    const pill = pillRef.current;
+    const parent = pill?.offsetParent as HTMLElement | null;
+    if (!pill || !parent) return;
+    const sync = () => {
+      const width = pill.getBoundingClientRect().width;
+      const height = pill.getBoundingClientRect().height;
+      setPillPosition((current) => {
+        if (!current) return current;
+        const next = clampTransferPillPosition(
+          current,
+          parent.clientWidth,
+          parent.clientHeight,
+          width,
+          height
+        );
+        return next.x === current.x && next.y === current.y ? current : next;
+      });
+    };
+    const frame = window.requestAnimationFrame(sync);
+    const observer = new ResizeObserver(sync);
+    observer.observe(parent);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, [open, hasPillPosition, transfers.length]);
 
   useEffect(() => {
     if (menu && !transfers.some((task) => task.id === menu.task.id)) {
@@ -209,6 +279,95 @@ export function TransferWindow() {
   const closeWindow = () => {
     setOpen(false);
     saveSettings({ ...loadSettings(), transferWindowOpen: false });
+  };
+
+  const openWindowFromPill = () => {
+    setPillMenu(null);
+    openWindow();
+  };
+
+  const resetPillPosition = () => {
+    setPillPosition(null);
+    saveTransferPillPosition(null);
+    setPillMenu(null);
+  };
+
+  const beginPillDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0 || event.ctrlKey) return;
+    const pill = pillRef.current;
+    const parent = pill?.offsetParent as HTMLElement | null;
+    if (!pill || !parent) return;
+    const pillRect = pill.getBoundingClientRect();
+    const parentRect = parent.getBoundingClientRect();
+    const start = {
+      x: pillRect.left - parentRect.left,
+      y: pillRect.top - parentRect.top,
+    };
+    suppressPillClickRef.current = false;
+    pillDragRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      start,
+      last: start,
+      moved: false,
+    };
+    setPillPosition(start);
+    setPillDragging(true);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const movePillDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = pillDragRef.current;
+    const pill = pillRef.current;
+    const parent = pill?.offsetParent as HTMLElement | null;
+    if (!drag || !pill || !parent) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.moved && (Math.abs(dx) > 3 || Math.abs(dy) > 3)) {
+      drag.moved = true;
+      suppressPillClickRef.current = true;
+    }
+    const next = clampTransferPillPosition(
+      { x: drag.start.x + dx, y: drag.start.y + dy },
+      parent.clientWidth,
+      parent.clientHeight,
+      pill.getBoundingClientRect().width,
+      pill.getBoundingClientRect().height
+    );
+    drag.last = next;
+    setPillPosition(next);
+  };
+
+  const endPillDrag = () => {
+    const drag = pillDragRef.current;
+    if (!drag) return;
+    pillDragRef.current = null;
+    setPillDragging(false);
+    if (drag.moved) {
+      saveTransferPillPosition(drag.last);
+      window.setTimeout(() => {
+        suppressPillClickRef.current = false;
+      }, 0);
+    }
+  };
+
+  const handlePillClick = () => {
+    if (suppressPillClickRef.current) {
+      suppressPillClickRef.current = false;
+      return;
+    }
+    openWindowFromPill();
+  };
+
+  const openPillMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const menuWidth = 190;
+    const menuHeight = 84;
+    setPillMenu({
+      x: Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth - 8)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight - 8)),
+    });
   };
 
   const patchStatus = (taskId: string, status: TransferTask["status"]) => {
@@ -432,17 +591,73 @@ export function TransferWindow() {
 
   if (!open) {
     if (transfers.length === 0) return null;
+    const pillStyle: React.CSSProperties | undefined = pillPosition
+      ? {
+          left: pillPosition.x,
+          top: pillPosition.y,
+          right: "auto",
+          bottom: "auto",
+        }
+      : undefined;
     return (
-      <button
-        className="tf-pill"
-        type="button"
-        title={tr("transfer.open")}
-        onClick={openWindow}
-      >
-        <Icon name="download" size={14} />
-        <span>{tr("transfer.pill")}</span>
-        {activeCount > 0 && <span className="tf-pill__count">{activeCount}</span>}
-      </button>
+      <>
+        <button
+          ref={pillRef}
+          className={"tf-pill" + (pillDragging ? " is-dragging" : "")}
+          style={pillStyle}
+          type="button"
+          title={tr("transfer.pillTitle")}
+          onPointerDown={beginPillDrag}
+          onPointerMove={movePillDrag}
+          onPointerUp={endPillDrag}
+          onPointerCancel={endPillDrag}
+          onLostPointerCapture={endPillDrag}
+          onClick={handlePillClick}
+          onContextMenu={openPillMenu}
+        >
+          <Icon name="download" size={14} />
+          <span>{tr("transfer.pill")}</span>
+          {activeCount > 0 && (
+            <span className="tf-pill__count">{activeCount}</span>
+          )}
+        </button>
+        {pillMenu && (
+          <>
+            <div
+              className="tf-pill-menu-backdrop"
+              onClick={() => setPillMenu(null)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setPillMenu(null);
+              }}
+            />
+            <div
+              className="tf-pill-menu"
+              role="menu"
+              style={{ left: pillMenu.x, top: pillMenu.y }}
+            >
+              <button
+                type="button"
+                className="tf-pill-menu__item"
+                role="menuitem"
+                onClick={openWindowFromPill}
+              >
+                <Icon name="download" size={12} />
+                {tr("transfer.open")}
+              </button>
+              <button
+                type="button"
+                className="tf-pill-menu__item"
+                role="menuitem"
+                onClick={resetPillPosition}
+              >
+                <Icon name="refresh" size={12} />
+                {tr("transfer.resetPill")}
+              </button>
+            </div>
+          </>
+        )}
+      </>
     );
   }
 

@@ -10,10 +10,15 @@ import { filterItems } from "../lib/fileFilter";
 import { rangeSelection, selectAllPaths, toggleSelection } from "../lib/selection";
 import { getVirtualRange } from "../lib/virtualList";
 import { selectionHint, shouldAutoFit } from "../lib/sftpLayout";
+import {
+  formatHistoryTime,
+  HISTORY_RETENTION_LIMIT,
+  sortHistoryDesc,
+} from "../lib/history";
+import { filterQuickSnippets } from "../lib/quickSnippets";
 import { scheduleRemoteCwdSync } from "../lib/shellCommand";
 import { selectWorkspaceTargetTab } from "../lib/workspaceTarget";
-import { pickFunLocalized } from "../lib/fun";
-import { getLang, useT } from "../lib/i18n";
+import { useT } from "../lib/i18n";
 import { confirmDialog, promptDialog, toast } from "../store/feedback";
 import { LocalFilesPane } from "./LocalFilesPane";
 import type { CommandHistory, SftpItem, Snippet } from "../types";
@@ -24,13 +29,6 @@ function formatSize(n: number): string {
   if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + " MB";
   if (n < 1024 * 1024 * 1024 * 1024) return (n / 1024 / 1024 / 1024).toFixed(2) + " GB";
   return (n / 1024 / 1024 / 1024 / 1024).toFixed(2) + " TB";
-}
-
-function formatHistTime(ts: number): string {
-  const d = new Date(ts);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return hh + ":" + mm;
 }
 
 function formatMtime(ts: number): string {
@@ -201,6 +199,7 @@ export function SftpView() {
   const remoteLoading = useApp((s) => s.remoteLoading);
   const remoteError = useApp((s) => s.remoteError);
   const tabs = useApp((s) => s.tabs);
+  const sessions = useApp((s) => s.sessions);
   const activeTabId = useApp((s) => s.activeTabId);
   const sftpCollapsed = useApp((s) => s.sftpCollapsed);
   const toggleSftpCollapsed = useApp((s) => s.toggleSftpCollapsed);
@@ -233,10 +232,6 @@ export function SftpView() {
   const [colWidths, setColWidths] = useState<Record<ColKey, number> | null>(null);
   const customized = useRef(false);
 
-  // 终端内搜索（应用搜索快捷键 / 右键查找）
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const searchRef = useRef<HTMLInputElement>(null);
   const [localOpen, setLocalOpen] = useState(false);
 
   // 快捷命令（原工具栏合并）
@@ -250,6 +245,9 @@ export function SftpView() {
   const cmdSearchRef = useRef<HTMLInputElement>(null);
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
+  const currentGroupId = sessions.find(
+    (session) => session.id === (activeTab?.sessionId ?? sftpContext?.sessionId)
+  )?.groupId;
 
   // 排序（目录始终优先分组，组内按所选字段升/降序）
   const sortedItems = useMemo(() => {
@@ -544,18 +542,6 @@ export function SftpView() {
     };
   }, []);
 
-  // 搜索入口：应用搜索快捷键与终端右键「查找」统一触发
-  useEffect(() => {
-    const onSearch = () => {
-      const st = useApp.getState();
-      if (st.sftpCollapsed) st.toggleSftpCollapsed();
-      setSearchOpen(true);
-      setTimeout(() => searchRef.current?.focus(), 30);
-    };
-    document.addEventListener("termix:search", onSearch);
-    return () => document.removeEventListener("termix:search", onSearch);
-  }, []);
-
   // 列宽自适应：每个目录首次快速列表到达时估算一次；
   // 后台补充目录大小（enrich）到达时不再重算，避免列宽抖动。
   // 快速加载优先：首屏只等 SFTP read_dir，后台 du/属主信息随后合并。
@@ -573,14 +559,6 @@ export function SftpView() {
   }, [remoteItems, remotePath, sftpContext]);
 
   // ---- 终端联动操作（原工具栏合并） ----
-
-  const doFind = (dir: "next" | "prev") => {
-    const targetId = terminalRegistry.getFocus() ?? activeTabId;
-    const s = targetId ? terminalRegistry.getSearch(targetId) : undefined;
-    if (!s || !query) return;
-    if (dir === "next") s.findNext(query, { caseSensitive: false });
-    else s.findPrevious(query, { caseSensitive: false });
-  };
 
   const handleClearTerminal = () => {
     const id = activeTabId;
@@ -630,8 +608,11 @@ export function SftpView() {
     const targetSessionId = activeTab?.sessionId || sftpContext?.sessionId;
     if (!targetSessionId) return;
     try {
-      const list = await ipc.historyList(targetSessionId, 50);
-      setHistoryList(list);
+      const list = await ipc.historyList(
+        targetSessionId,
+        HISTORY_RETENTION_LIMIT
+      );
+      setHistoryList(sortHistoryDesc(list));
     } catch {
       setHistoryList([]);
     }
@@ -708,11 +689,11 @@ export function SftpView() {
     await sendCommand(cmd);
   };
 
-  const filteredSnippets = cmdQuery.trim()
-    ? snippets.filter(
-        (s) => s.title.includes(cmdQuery.trim()) || s.command.includes(cmdQuery.trim())
-      )
-    : snippets;
+  const filteredSnippets = filterQuickSnippets(
+    snippets,
+    currentGroupId,
+    cmdQuery
+  );
 
   const filteredHistory = cmdQuery.trim()
     ? historyList.filter((h) => h.command.toLowerCase().includes(cmdQuery.trim().toLowerCase()))
@@ -1309,55 +1290,6 @@ export function SftpView() {
       {/* 已选提示不再占用顶部行高：批量操作走右键菜单，
           数量只显示在底部提示区，避免单击选中后列表下移导致双击点错目录 */}
 
-      {searchOpen && (
-        <div className="toolbar__search sftp-search">
-          <input
-            ref={searchRef}
-            className="ds-input toolbar__search-input"
-            value={query}
-            placeholder={tr("sftp.searchPh")}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                doFind(e.shiftKey ? "prev" : "next");
-              } else if (e.key === "Escape") {
-                setSearchOpen(false);
-                setQuery("");
-              }
-            }}
-            spellCheck={false}
-          />
-          <button
-            className="ds-btn ds-btn--tertiary ds-btn--icon"
-            type="button"
-            title={tr("sftp.prev")}
-            onClick={() => doFind("prev")}
-          >
-            <Icon name="chevron-up" size={13} />
-          </button>
-          <button
-            className="ds-btn ds-btn--tertiary ds-btn--icon"
-            type="button"
-            title={tr("sftp.next")}
-            onClick={() => doFind("next")}
-          >
-            <Icon name="chevron-down" size={13} />
-          </button>
-          <button
-            className="ds-btn ds-btn--tertiary ds-btn--icon"
-            type="button"
-            title={tr("common.close")}
-            onClick={() => {
-              setSearchOpen(false);
-              setQuery("");
-            }}
-          >
-            <Icon name="x" size={13} />
-          </button>
-        </div>
-      )}
-
       {!sftpCollapsed && (
         <div className={"sftp-panes" + (localOpen ? " has-local" : "")}>
           {localOpen && <LocalFilesPane />}
@@ -1595,28 +1527,23 @@ export function SftpView() {
           {!remoteLoading && !remoteError && filteredItems.length === 0 && (
             <div className="sftp-empty">
               <div>{filterQuery ? tr("sftp.noMatch") : tr("sftp.emptyDir")}</div>
-              <div className="sftp-empty__fun">
-                {pickFunLocalized(
-                  "sftpEmpty",
-                  filteredItems.length + remotePath.length,
-                  getLang()
-                )}
-              </div>
             </div>
           )}
-            <div className="sftp-pane__hint">
-              <span>{selectionHint(selectedPaths.length, tr)}</span>
-              {selectedPaths.length > 0 && (
-                <button
-                  className="sftp-hint__clear"
-                  type="button"
-                  title={tr("sftp.clearSel")}
-                  onClick={clearSelection}
-                >
-                  清空
-                </button>
-              )}
-            </div>
+            {filteredItems.length > 0 && (
+              <div className="sftp-pane__hint">
+                <span>{selectionHint(selectedPaths.length, tr)}</span>
+                {selectedPaths.length > 0 && (
+                  <button
+                    className="sftp-hint__clear"
+                    type="button"
+                    title={tr("sftp.clearSel")}
+                    onClick={clearSelection}
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1784,7 +1711,7 @@ export function SftpView() {
                         >
                           <span className="toolbar__qc-history-cmd">{h.command}</span>
                           <span className="toolbar__qc-history-time">
-                            {formatHistTime(h.executedAt)}
+                            {formatHistoryTime(h.executedAt)}
                           </span>
                         </div>
                         <div className="toolbar__qc-history-actions">

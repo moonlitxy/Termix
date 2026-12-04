@@ -408,10 +408,15 @@ export default function App() {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  // 切回终端视图或切换标签时恢复终端焦点：键盘输入与历史命令（↑↓）立即可用
+  // 切回终端视图或切换标签时整屏重绘并恢复焦点：
+  // 隐藏期间 xterm 的渲染缓存可能与容器尺寸脱节，重绘可避免行错位/重复；
+  // 同时让键盘输入与历史命令（↑↓）立即可用
   useEffect(() => {
-    if (activity !== "terminal" || !activeTabId) return;
-    const id = window.setTimeout(() => terminalRegistry.focus(activeTabId), 30);
+    if ((activity !== "terminal" && activity !== "sftp") || !activeTabId) return;
+    const id = window.setTimeout(() => {
+      terminalRegistry.refresh(activeTabId);
+      terminalRegistry.focus(activeTabId);
+    }, 30);
     return () => window.clearTimeout(id);
   }, [activity, activeTabId]);
 

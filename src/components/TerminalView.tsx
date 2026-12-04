@@ -6,6 +6,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { Icon } from "./Icon";
 import { useApp } from "../store/app";
 import { isWindowsPlatform } from "../lib/windowControls";
+import { copyShortcutKey, pasteShortcutKey } from "../lib/shortcuts";
 import { ipc, onConnectionStatus, HISTORY_CHANGED_EVENT } from "../lib/ipc";
 import { subscribeTerminalOutput } from "../lib/terminalOutput";
 import { highlightPrompt } from "../lib/terminalPrompt";
@@ -28,19 +29,21 @@ const connectingTabs = new Set<string>();
 
 const TERMINAL_THEME = {
   background: "#0c0c0c",
-  foreground: "#cccccc",
+  foreground: "#d2d7dd",
   selectionForeground: "#ffffff",
   cursor: "#3fb950",
   cursorAccent: "#0c0c0c",
   selectionBackground: "rgba(88,166,255,0.32)",
-  black: "#0c0c0c",
+  // 纯黑与背景同色时，ANSI black（TUI 里的暗色文字）会直接消失，
+  // 抬到 #161b22 保留层次
+  black: "#161b22",
   red: "#f85149",
   green: "#3fb950",
   yellow: "#d29922",
   blue: "#58a6ff",
   magenta: "#bc8cff",
   cyan: "#39c5cf",
-  white: "#cccccc",
+  white: "#d2d7dd",
   brightBlack: "#6e7681",
   brightRed: "#ff7b72",
   brightGreen: "#56d364",
@@ -51,6 +54,24 @@ const TERMINAL_THEME = {
   brightWhite: "#f0f6fc",
 };
 
+// 与 VS Code 终端默认值一致：远端 LS_COLORS 常用深蓝（#0000EE，对比度仅 2.08:1），
+// 在深色底上几乎看不清。xterm 会按此下限自动提亮，保证文件名等输出可读。
+const MINIMUM_CONTRAST_RATIO = 4.5;
+
+// 终端内搜索配色：普通命中用品牌绿，当前命中用蓝，避免与选区颜色混淆。
+// decorations 的底色只接受 #RRGGBB，不能用 rgba。
+const TERMINAL_SEARCH_OPTIONS = {
+  caseSensitive: false,
+  decorations: {
+    matchBackground: "#2b6a3c",
+    matchBorder: "#3fb950",
+    matchOverviewRuler: "#3fb950",
+    activeMatchBackground: "#1f4f7d",
+    activeMatchBorder: "#79c0ff",
+    activeMatchColorOverviewRuler: "#79c0ff",
+  },
+} as const;
+
 export function TerminalView({ tab }: { tab: Tab }) {
   const tr = useT();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -60,7 +81,11 @@ export function TerminalView({ tab }: { tab: Tab }) {
   const hasSelectionRef = useRef(false);
   const [retryKey, setRetryKey] = useState(0);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
-  const [pastePending, setPastePending] = useState<string | null>(null);
+  // 终端内搜索：浮层固定在终端右上角，不占用 SFTP 面板空间
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResult, setSearchResult] = useState({ index: -1, count: 0 });
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const updateTab = useApp((s) => s.updateTab);
   // 重连请求计数：标题栏重连按钮触发后递增，驱动终端重建连接
@@ -87,6 +112,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
       cursorStyle: prefs.cursorStyle,
       scrollback: prefs.scrollback,
       theme: TERMINAL_THEME,
+      minimumContrastRatio: MINIMUM_CONTRAST_RATIO,
       allowProposedApi: true,
     });
     const fitAddon = new FitAddon();
@@ -136,11 +162,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
         return;
       }
       if (!text) return;
-      if (text.includes("\n")) {
-        setPastePending(text);
-      } else {
-        await writeClipboardText(text);
-      }
+      await writeClipboardText(text);
       terminal.focus();
     };
     // 终端内复制/粘贴：macOS 只用 Cmd+C/V，Windows 只用 Ctrl+C/V（含 Ctrl+Shift+C/V）
@@ -165,16 +187,34 @@ export function TerminalView({ tab }: { tab: Tab }) {
       return true;
     });
 
+    // SSH 会在任意字节处切包，提示符可能被拆成多段到达；
+    // 按 ~1 帧合并后再高亮，避免提示符因分片匹配失败而回落成默认白色。
+    let pendingOutput = "";
+    let outputTimer: number | undefined;
+    const flushOutput = () => {
+      outputTimer = undefined;
+      if (!pendingOutput) return;
+      const chunk = pendingOutput;
+      pendingOutput = "";
+      if (!cancelled) terminal.write(highlightPrompt(chunk));
+    };
+
     // 订阅终端输出：共享订阅按 tabId 分发，避免每个标签都处理全量事件
     unlisteners.push(
       subscribeTerminalOutput(tab.id, (e) => {
-        if (!cancelled) terminal.write(highlightPrompt(e.data));
+        if (cancelled) return;
+        pendingOutput += e.data;
+        if (outputTimer === undefined) {
+          outputTimer = window.setTimeout(flushOutput, 16);
+        }
       })
     );
 
     // 订阅连接状态：被动断开后不自动重连，等待用户手动重连
     onConnectionStatus((e) => {
       if (e.tabId === tab.id && e.status === "closed" && !cancelled) {
+        // 先落盘缓冲输出，保证提示符等残留内容出现在断开提示之前
+        flushOutput();
         if (tabRef.current.status !== "disconnected") {
           terminal.write(`\r\n\x1b[33m${tr("term.disconnectedHint")}\x1b[0m\r\n`);
         }
@@ -236,13 +276,50 @@ export function TerminalView({ tab }: { tab: Tab }) {
     // 记录最近聚焦的终端（分屏 pane 无法被激活，搜索等操作以此为目标）
     const onContainerDown = () => terminalRegistry.setFocus(tab.id);
     const onContainerFocusIn = () => terminalRegistry.setFocus(tab.id);
+    const onNativeContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = container.getBoundingClientRect();
+      const menuW = 190;
+      const menuH = 210;
+      setCtxMenu({
+        x: Math.max(
+          4,
+          Math.min(event.clientX - rect.left, rect.width - menuW - 4)
+        ),
+        y: Math.max(
+          4,
+          Math.min(event.clientY - rect.top, rect.height - menuH - 4)
+        ),
+      });
+    };
     container.addEventListener("pointerdown", onContainerDown);
     container.addEventListener("focusin", onContainerFocusIn);
+    container.addEventListener("contextmenu", onNativeContextMenu, true);
 
     // 跟踪选中状态，供右键菜单判断"复制"是否可用
     const selDisp = terminal.onSelectionChange(() => {
       hasSelectionRef.current = terminal.hasSelection();
     });
+
+    // 统一 fit 入口：容器尺寸、命令输入条开合、文件面板收起都会改变可视高度。
+    // fit 后只有在原本贴底时才回底，避免打断用户向上翻看的历史位置。
+    const fitTerminal = () => {
+      if (cancelled) return;
+      if (container.offsetWidth === 0 || container.offsetHeight === 0) return;
+      try {
+        const active = terminal.buffer.active;
+        const atBottom = active.viewportY >= active.baseY;
+        fitAddon.fit();
+        const t = tabRef.current;
+        if (t.connectionId && t.shellId && terminal.cols > 0 && terminal.rows > 0) {
+          ipc.terminalResize(t.connectionId, t.shellId, terminal.cols, terminal.rows);
+        }
+        if (atBottom) terminal.scrollToBottom();
+      } catch {
+        // 布局尚未稳定时 fit 可能抛错，下一次布局事件会再次触发
+      }
+    };
 
     // 容器尺寸变化
     ro = new ResizeObserver(() => {
@@ -251,21 +328,21 @@ export function TerminalView({ tab }: { tab: Tab }) {
       if (container.offsetWidth === 0 || container.offsetHeight === 0) return;
       window.clearTimeout(resizeTimer);
       // 面板折叠/窗口拖动会连续触发尺寸变化，等布局稳定后只 fit 一次
-      resizeTimer = window.setTimeout(() => {
-        if (cancelled) return;
-        if (container.offsetWidth === 0 || container.offsetHeight === 0) return;
-        try {
-          fitAddon.fit();
-          const t = tabRef.current;
-          if (t.connectionId && t.shellId && terminal.cols > 0 && terminal.rows > 0) {
-            ipc.terminalResize(t.connectionId, t.shellId, terminal.cols, terminal.rows);
-          }
-        } catch {
-          // 忽略
-        }
-      }, 80);
+      resizeTimer = window.setTimeout(fitTerminal, 80);
     });
     ro.observe(container);
+
+    // 命令输入条开合 / 文件面板收起会立刻改变布局，
+    // ResizeObserver 的防抖可能被后续布局事件重置，这里补一次兜底 fit。
+    const unsubLayout = useApp.subscribe((state, prev) => {
+      if (
+        state.commandInputOpen !== prev.commandInputOpen ||
+        state.sftpCollapsed !== prev.sftpCollapsed
+      ) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(fitTerminal, 200);
+      }
+    });
 
     const onSettingsChange = () => {
       const next = loadSettings();
@@ -281,18 +358,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
       terminal.options.scrollback = next.scrollback;
       terminal.options.cursorStyle = next.cursorStyle;
       window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(() => {
-        if (cancelled) return;
-        try {
-          fitAddon.fit();
-          const t = tabRef.current;
-          if (t.connectionId && t.shellId) {
-            ipc.terminalResize(t.connectionId, t.shellId, terminal.cols, terminal.rows);
-          }
-        } catch {
-          // ignore
-        }
-      }, 50);
+      resizeTimer = window.setTimeout(fitTerminal, 50);
     };
     window.addEventListener(SETTINGS_CHANGE_EVENT, onSettingsChange);
 
@@ -426,10 +492,13 @@ export function TerminalView({ tab }: { tab: Tab }) {
       dataDisp.dispose();
       container.removeEventListener("pointerdown", onContainerDown);
       container.removeEventListener("focusin", onContainerFocusIn);
+      container.removeEventListener("contextmenu", onNativeContextMenu, true);
       window.removeEventListener(SETTINGS_CHANGE_EVENT, onSettingsChange);
       selDisp.dispose();
       unlisteners.forEach((un) => un());
+      unsubLayout();
       window.clearTimeout(resizeTimer);
+      window.clearTimeout(outputTimer);
       if (ro) ro.disconnect();
       // 仅销毁终端；连接断开由 EditorTabs / 文件面板「断开」负责
       const t = tabRef.current;
@@ -442,6 +511,35 @@ export function TerminalView({ tab }: { tab: Tab }) {
       terminalRegistry.remove(tab.id);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab.id, retryKey, reconnectNonce]);
+
+  // 搜索入口：只由当前聚焦/激活的终端响应，避免多标签同时弹出
+  useEffect(() => {
+    const onSearch = () => {
+      const target = terminalRegistry.getFocus() ?? useApp.getState().activeTabId;
+      if (!target || target !== tab.id) return;
+      setSearchOpen(true);
+    };
+    document.addEventListener("termix:search", onSearch);
+    return () => document.removeEventListener("termix:search", onSearch);
+  }, [tab.id]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [searchOpen]);
+
+  useEffect(() => {
+    const addon = terminalRegistry.getSearch(tab.id);
+    if (!addon) return;
+    const sub = addon.onDidChangeResults((e) =>
+      setSearchResult({ index: e.resultIndex, count: e.resultCount })
+    );
+    return () => sub.dispose();
   }, [tab.id, retryKey, reconnectNonce]);
 
   const handleRetry = () => {
@@ -469,19 +567,6 @@ export function TerminalView({ tab }: { tab: Tab }) {
     } catch (e) {
       console.error("terminal write failed:", e);
     }
-  };
-
-  const openCtxMenu = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const el = containerRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const menuW = 140;
-    const menuH = 180;
-    setCtxMenu({
-      x: Math.max(4, Math.min(e.clientX - rect.left, rect.width - menuW - 4)),
-      y: Math.max(4, Math.min(e.clientY - rect.top, rect.height - menuH - 4)),
-    });
   };
 
   const closeCtxMenu = () => setCtxMenu(null);
@@ -512,12 +597,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
       return;
     }
     if (!text) return;
-    // 多行内容需要用户确认，避免误粘贴破坏终端状态
-    if (text.includes("\n")) {
-      setPastePending(text);
-    } else {
-      void sendText(text);
-    }
+    void sendText(text);
   };
 
   const handleClear = () => {
@@ -552,12 +632,32 @@ export function TerminalView({ tab }: { tab: Tab }) {
     document.dispatchEvent(new CustomEvent("termix:search"));
   };
 
-  const confirmPaste = () => {
-    if (pastePending) void sendText(pastePending);
-    setPastePending(null);
+  const closeSearch = () => {
+    terminalRegistry.getSearch(tab.id)?.clearDecorations();
+    setSearchOpen(false);
+    setSearchQuery("");
+    setSearchResult({ index: -1, count: 0 });
+    terminalRegistry.focus(tab.id);
   };
 
-  const cancelPaste = () => setPastePending(null);
+  const runSearch = (dir: "next" | "prev") => {
+    const addon = terminalRegistry.getSearch(tab.id);
+    if (!addon || !searchQuery) return;
+    if (dir === "next") addon.findNext(searchQuery, TERMINAL_SEARCH_OPTIONS);
+    else addon.findPrevious(searchQuery, TERMINAL_SEARCH_OPTIONS);
+  };
+
+  const updateSearchQuery = (value: string) => {
+    setSearchQuery(value);
+    const addon = terminalRegistry.getSearch(tab.id);
+    if (!addon) return;
+    if (!value) {
+      addon.clearDecorations();
+      setSearchResult({ index: -1, count: 0 });
+      return;
+    }
+    addon.findNext(value, TERMINAL_SEARCH_OPTIONS);
+  };
 
   // 分屏 pane 关闭按钮：销毁连接并关闭该 pane 标签
   const closePane = async () => {
@@ -580,8 +680,64 @@ export function TerminalView({ tab }: { tab: Tab }) {
       <div
         className="terminal-view__container"
         ref={containerRef}
-        onContextMenu={openCtxMenu}
       />
+      {searchOpen && (
+        <div className="terminal-search" role="search">
+          <Icon name="search" size={13} />
+          <input
+            ref={searchInputRef}
+            className="terminal-search__input"
+            value={searchQuery}
+            placeholder={tr("sftp.searchPh")}
+            spellCheck={false}
+            onChange={(e) => updateSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                runSearch(e.shiftKey ? "prev" : "next");
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                closeSearch();
+              }
+            }}
+          />
+          {searchResult.count > 0 && (
+            <span className="terminal-search__count">
+              {searchResult.index + 1}/{searchResult.count}
+            </span>
+          )}
+          <button
+            className="ds-btn ds-btn--tertiary ds-btn--icon"
+            type="button"
+            title={tr("sftp.prev")}
+            onClick={() => {
+              runSearch("prev");
+              searchInputRef.current?.focus();
+            }}
+          >
+            <Icon name="chevron-up" size={13} />
+          </button>
+          <button
+            className="ds-btn ds-btn--tertiary ds-btn--icon"
+            type="button"
+            title={tr("sftp.next")}
+            onClick={() => {
+              runSearch("next");
+              searchInputRef.current?.focus();
+            }}
+          >
+            <Icon name="chevron-down" size={13} />
+          </button>
+          <button
+            className="ds-btn ds-btn--tertiary ds-btn--icon"
+            type="button"
+            title={tr("common.close")}
+            onClick={closeSearch}
+          >
+            <Icon name="x" size={13} />
+          </button>
+        </div>
+      )}
       {tab.hidden && (
         <button
           type="button"
@@ -612,14 +768,20 @@ export function TerminalView({ tab }: { tab: Tab }) {
               disabled={!hasSelectionRef.current}
               onClick={handleCopy}
             >
-              复制
+              <span>{tr("common.copy")}</span>
+              <span className="terminal-view__ctx-shortcut">
+                {copyShortcutKey()}
+              </span>
             </button>
             <button
               type="button"
               className="terminal-view__ctx-item"
               onClick={handlePaste}
             >
-              粘贴
+              <span>{tr("common.paste")}</span>
+              <span className="terminal-view__ctx-shortcut">
+                {pasteShortcutKey()}
+              </span>
             </button>
             <div className="terminal-view__ctx-sep" />
             <button
@@ -642,25 +804,6 @@ export function TerminalView({ tab }: { tab: Tab }) {
               onClick={handleClear}
             >
               清屏
-            </button>
-          </div>
-        </div>
-      )}
-      {pastePending && (
-        <div className="terminal-view__paste-confirm">
-          <div className="terminal-view__paste-title">剪贴板包含多行内容</div>
-          <pre className="terminal-view__paste-preview">{pastePending}</pre>
-          <div className="terminal-view__paste-actions">
-            <button type="button" className="ds-btn" title={tr("term.pasteCancel")} onClick={cancelPaste}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="ds-btn ds-btn--brand"
-              title={tr("term.pasteMulti")}
-              onClick={confirmPaste}
-            >
-              粘贴到终端
             </button>
           </div>
         </div>

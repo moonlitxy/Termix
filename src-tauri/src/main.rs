@@ -13,8 +13,10 @@ struct StoragePaths {
 }
 
 fn repo_data_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    manifest_dir
+        .parent()
+        .unwrap_or(manifest_dir)
         .join(".termix-data")
 }
 
@@ -298,6 +300,18 @@ mod storage_tests {
         let install = PathBuf::from("TermixInstall");
         assert_eq!(portable_data_dir(&install), install.join("data"));
         assert_eq!(portable_download_dir(&install), install.join("downloads"));
+    }
+
+    #[test]
+    fn repo_data_dir_has_no_parent_traversal() {
+        let dir = repo_data_dir();
+        assert!(dir.is_absolute());
+        assert!(!dir.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir | std::path::Component::CurDir
+            )
+        }));
     }
 
     #[test]

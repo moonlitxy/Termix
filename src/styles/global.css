@@ -2454,13 +2454,6 @@ button.sftp-head__cell {
   overflow: hidden;
 }
 
-.sftp-empty__fun {
-  margin-top: 4px;
-  font-size: var(--body-xs-font-size);
-  color: var(--text-tertiary);
-  opacity: 0.85;
-}
-
 .sftp-hint__clear {
   flex-shrink: 0;
   color: var(--bg-brand);
@@ -2875,8 +2868,15 @@ button.sftp-head__cell {
   flex-direction: column;
 }
 
+/* 不能用 display:none 隐藏：xterm 依赖容器尺寸维护行列与渲染行缓存，
+   容器被隐藏后重新显示会出现行错位、内容重复和换行错乱。
+   改用绝对定位 + visibility，隐藏期间尺寸保持不变，只是不参与绘制与交互。 */
 .workspace__terminal-stack.is-hidden {
-  display: none;
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 0;
 }
 
 .workspace__terminal-stack.is-panel-resizing {
@@ -3076,7 +3076,7 @@ button.sftp-head__cell {
 
 .terminal-view__ctx-menu {
   position: absolute;
-  width: 140px;
+  width: 190px;
   padding: 4px;
   background: var(--bg-base-tertiary);
   border: 1px solid var(--border-neutral-l2);
@@ -3085,7 +3085,10 @@ button.sftp-head__cell {
 }
 
 .terminal-view__ctx-item {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
   width: 100%;
   padding: 6px 10px;
   border: none;
@@ -3095,6 +3098,13 @@ button.sftp-head__cell {
   font-size: var(--body-sm-font-size);
   text-align: left;
   cursor: pointer;
+}
+
+.terminal-view__ctx-shortcut {
+  color: var(--text-tertiary);
+  font-family: var(--font-family-mono);
+  font-size: var(--body-xs-font-size);
+  white-space: nowrap;
 }
 
 .terminal-view__ctx-item:hover:not(:disabled) {
@@ -3110,50 +3120,6 @@ button.sftp-head__cell {
   height: 1px;
   margin: 4px 6px;
   background: var(--border-neutral-l1);
-}
-
-.terminal-view__paste-confirm {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: 420px;
-  max-width: calc(100% - 48px);
-  padding: 16px;
-  background: var(--bg-base-secondary);
-  border: 1px solid var(--border-neutral-l1);
-  border-radius: 4px;
-  box-shadow: var(--shadow-float);
-  z-index: 31;
-}
-
-.terminal-view__paste-title {
-  color: var(--text-default);
-  font-size: var(--body-sm-font-size);
-  font-weight: 600;
-  margin-bottom: 10px;
-}
-
-.terminal-view__paste-preview {
-  max-height: 180px;
-  overflow: auto;
-  margin: 0 0 14px;
-  padding: 8px 10px;
-  background: var(--bg-base-default);
-  border: 1px solid var(--border-neutral-l1);
-  border-radius: 3px;
-  color: var(--text-secondary);
-  font-family: var(--font-family-mono);
-  font-size: var(--body-xs-font-size);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.terminal-view__paste-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 /* =========================================================================
@@ -6196,6 +6162,9 @@ button:focus-visible,
   color: var(--text-default);
   font-size: 11px;
   font-weight: 600;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
   box-shadow:
     0 8px 22px rgba(24, 38, 58, 0.2),
     0 2px 6px rgba(24, 38, 58, 0.08);
@@ -6205,6 +6174,10 @@ button:focus-visible,
   box-shadow:
     0 8px 22px rgba(0, 0, 0, 0.45),
     0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.tf-pill.is-dragging {
+  cursor: grabbing;
 }
 
 .tf-pill .icon {
@@ -6224,4 +6197,104 @@ button:focus-visible,
   font-family: var(--font-family-mono);
   font-size: 8.5px;
   font-weight: 700;
+}
+
+.tf-pill-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+
+.tf-pill-menu {
+  position: fixed;
+  z-index: 51;
+  width: 190px;
+  padding: 4px;
+  background: var(--bg-base-tertiary);
+  border: 1px solid var(--border-neutral-l2);
+  border-radius: var(--radius-8);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.tf-pill-menu__item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: none;
+  border-radius: var(--radius-4);
+  background: transparent;
+  color: var(--text-default);
+  font-size: var(--body-sm-font-size);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tf-pill-menu__item:hover {
+  background: var(--bg-overlay-l2);
+}
+
+.tf-pill-menu__item .icon {
+  color: var(--text-tertiary);
+}
+
+/* =========================================================================
+   Terminal search overlay
+   终端内搜索浮层：固定在 SSH 终端右上角，不再占用/遮挡 SFTP 面板
+   ========================================================================= */
+.terminal-search {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 10px;
+  background: rgba(24, 29, 36, 0.94);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border-neutral-l2);
+  border-radius: var(--radius-full);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+  color: var(--text-secondary);
+}
+
+[data-theme="light"] .terminal-search {
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+
+.terminal-search__input {
+  width: 200px;
+  height: 22px;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--text-default);
+  font-family: inherit;
+  font-size: var(--body-sm-font-size);
+}
+
+.terminal-search__input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.terminal-search__count {
+  min-width: 42px;
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.terminal-search .ds-btn--icon {
+  width: 22px;
+  height: 22px;
+}
+
+@media (max-width: 1280px) {
+  .terminal-search__input {
+    width: 140px;
+  }
 }

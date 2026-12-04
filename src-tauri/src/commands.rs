@@ -74,12 +74,35 @@ impl AppState {
         }
     }
 
+    fn has_dot_components(path: &std::path::Path) -> bool {
+        path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir | std::path::Component::CurDir
+            )
+        })
+    }
+
+    fn validate_download_dir(value: &str) -> Result<PathBuf, String> {
+        let path = PathBuf::from(value);
+        if !path.is_absolute() {
+            return Err("下载目录必须是绝对路径".into());
+        }
+        if Self::has_dot_components(&path) {
+            return Err("下载目录不能包含 . 或 .. 路径跳转".into());
+        }
+        Ok(path)
+    }
+
     pub fn app_paths(&self) -> AppPaths {
         let configured = self
             .db
             .get_setting("download_dir")
             .filter(|path| !path.trim().is_empty())
-            .filter(|path| PathBuf::from(path).is_absolute());
+            .filter(|path| {
+                let p = std::path::Path::new(path);
+                p.is_absolute() && !Self::has_dot_components(p)
+            });
         let download_dir = configured
             .map(PathBuf::from)
             .unwrap_or_else(|| self.default_download_dir.clone());
@@ -1354,10 +1377,7 @@ pub fn download_dir_set(
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
     if let Some(value) = trimmed {
-        let path = PathBuf::from(&value);
-        if !path.is_absolute() {
-            return Err("下载目录必须是绝对路径".into());
-        }
+        let path = AppState::validate_download_dir(&value)?;
         std::fs::create_dir_all(&path).map_err(|e| format!("创建下载目录失败：{e}"))?;
         let probe = path.join(format!(".termix-write-test-{}", std::process::id()));
         std::fs::File::create(&probe).map_err(|e| format!("下载目录不可写：{e}"))?;
@@ -2051,6 +2071,19 @@ tmpfs           1000000    100000     900000  10% /run";
             default_download_dir.to_string_lossy().to_string()
         );
         assert!(!marker.exists());
+
+        let dotted = root.join("..").join("evil");
+        state
+            .db
+            .set_setting("download_dir", &dotted.to_string_lossy())
+            .unwrap();
+        assert_eq!(
+            state.app_paths().download_dir,
+            default_download_dir.to_string_lossy().to_string()
+        );
+        assert!(AppState::validate_download_dir(&dotted.to_string_lossy()).is_err());
+        assert!(AppState::validate_download_dir("relative/path").is_err());
+        assert!(AppState::validate_download_dir(&custom.to_string_lossy()).is_ok());
 
         let _ = std::fs::remove_dir_all(root);
     }

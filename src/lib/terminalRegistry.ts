@@ -44,6 +44,21 @@ export const terminalRegistry = {
     if (t) t.focus();
   },
 
+  /**
+   * 强制重绘终端可见区域。
+   * 终端栈隐藏期间 xterm 的渲染行缓存可能与实际尺寸脱节，
+   * 切回时整屏重绘一次，避免出现行错位、内容重复或换行错乱。
+   */
+  refresh(tabId: string): void {
+    const t = terms.get(tabId);
+    if (!t) return;
+    try {
+      t.refresh(0, Math.max(0, t.rows - 1));
+    } catch {
+      // 终端可能正在销毁，忽略
+    }
+  },
+
   setSearch(tabId: string, s: SearchAddon): void {
     searches.set(tabId, s);
   },

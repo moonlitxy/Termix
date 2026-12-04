@@ -41,9 +41,9 @@ const BLOCKS: HelpBlock[] = [
     title: "终端使用",
     desc: "终端窗口与底部文件面板一体化，切换到其他模块时终端仅隐藏而不卸载，会话输出与连接状态不会丢失。",
     items: [
-      "执行命令：底部输入框常驻显示，⌘L / Ctrl+Shift+L 聚焦，↑↓ 键切换历史（历史按会话持久化）",
+      "执行命令：底部输入框常驻显示，⌘L / Ctrl+Shift+L 聚焦，↑↓ 键切换最近 50 条会话历史",
       "同步输入：状态栏「同步输入」开启后，本终端输入会同步写到其他已连接标签（含分屏）",
-      "复制粘贴：选中文本后右键「复制」或按 Cmd/Ctrl+C；多行粘贴会先确认再发送",
+      "复制粘贴：选中文本后右键「复制」或按 Cmd/Ctrl+C；粘贴会直接发送到终端",
       "终端内搜索：按 Ctrl+F 高亮搜索当前终端输出",
       "保存日志：终端右键菜单「保存日志」将当前缓冲区导出为 .log 文件",
       "断开处理：连接断开后不会自动重连，点击标签栏右侧的连接按钮手动恢复",
@@ -76,7 +76,7 @@ const BLOCKS: HelpBlock[] = [
       "文件操作：右键重命名 / 删除 / 复制路径；空白处右键新建文件夹 / 刷新",
       "列表信息：名称 / 大小 / 类型 / 修改时间 / 权限 / 属主六列，点击列头排序",
       "断点续传：单文件中途失败可从断点继续；目录传输目前仅支持取消",
-      "传输队列：悬浮窗展示实时进度与速率，单文件支持暂停 / 恢复；完成后右键下载项可在文件夹中显示，右键上传项可复制服务器路径",
+      "传输队列：悬浮「传输」按钮可拖到任意位置，右键可重新打开队列或恢复默认位置；单文件支持暂停 / 恢复",
     ],
   },
   {
@@ -94,7 +94,7 @@ const BLOCKS: HelpBlock[] = [
     title: "命令片段与快捷命令",
     items: [
       "命令片段：集中管理常用命令，支持 {{var}} 变量占位符，可一键插入终端",
-      "快捷命令：文件面板工具栏「快捷命令」弹出搜索面板，按关键字过滤后一键发送",
+      "快捷命令：默认展示当前连接分组和未分组片段，按关键字过滤后一键发送",
       "变量填充：包含占位符的片段在发送前弹出表单，填写后自动替换",
       "历史互通：终端直接输入 / 底部输入框 / 快捷命令写入同一份命令历史",
     ],
@@ -195,9 +195,9 @@ const BLOCKS_EN: HelpBlock[] = [
     title: "Terminal",
     desc: "The terminal and the bottom file panel share one window; switching modules only hides the terminal, so output and connection state survive.",
     items: [
-      "Run commands: the bottom input is always visible; focus it with ⌘L / Ctrl+Shift+L, then use ↑↓ to browse persisted history",
+      "Run commands: the bottom input is always visible; focus it with ⌘L / Ctrl+Shift+L, then use ↑↓ to browse the latest 50 saved commands",
       "Broadcast input: enable it in the status bar to mirror keystrokes to other connected tabs (split panes included)",
-      "Copy/paste: select then right-click “Copy” or Cmd/Ctrl+C; multi-line paste asks for confirmation",
+      "Copy/paste: select then right-click “Copy” or Cmd/Ctrl+C; paste is sent directly to the terminal",
       "Search: Ctrl+F highlights matches in the current terminal buffer",
       "Save log: terminal context menu exports the current buffer to a .log file",
       "Disconnects: no automatic reconnect; use the connect button at the right of the tab bar to restore",
@@ -229,7 +229,7 @@ const BLOCKS_EN: HelpBlock[] = [
       "Actions: rename / delete / copy path; empty-area menu creates a folder or refreshes",
       "Columns: name / size / type / modified / permissions / owner, click headers to sort",
       "Resume: single-file transfers resume from a breakpoint; folder transfers can only be cancelled",
-      "Queue: the right panel shows live progress and speed; single files can pause/resume, all tasks can cancel or retry",
+      "Queue: drag the floating Transfers pill anywhere; right-click it to reopen the queue or reset its position",
     ],
   },
   {
@@ -247,7 +247,7 @@ const BLOCKS_EN: HelpBlock[] = [
     title: "Snippets & quick commands",
     items: [
       "Snippets: manage frequent commands with {{var}} placeholders and insert them into the terminal",
-      "Quick commands: the file panel toolbar opens a search panel; filter and send with one click",
+      "Quick commands: shows the current connection group and ungrouped snippets; filter and send with one click",
       "Variables: snippets with placeholders prompt for values before sending",
       "Shared history: terminal input, the bottom bar and quick commands write to the same per-session history",
     ],

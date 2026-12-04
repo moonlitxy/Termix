@@ -50,4 +50,19 @@ describe("terminalRegistry", () => {
   it("聚焦未注册标签时静默跳过", () => {
     expect(() => terminalRegistry.focus("missing-tab")).not.toThrow();
   });
+
+  it("切回终端视图时整屏重绘", () => {
+    const terminal = {
+      rows: 24,
+      refresh: vi.fn(),
+    } as unknown as Terminal;
+    terminalRegistry.set("tab-a", terminal);
+    terminalRegistry.refresh("tab-a");
+
+    expect(terminal.refresh).toHaveBeenCalledWith(0, 23);
+  });
+
+  it("重绘未注册标签时静默跳过", () => {
+    expect(() => terminalRegistry.refresh("missing-tab")).not.toThrow();
+  });
 });
