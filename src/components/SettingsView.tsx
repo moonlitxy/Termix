@@ -168,6 +168,8 @@ export function SettingsView() {
   const checking = useUpdate((s) => s.checking);
   const updateInfo = useUpdate((s) => s.info);
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
+  const updateEndpoint = describeUpdateEndpoint(settings);
+  const latestSource = updateInfo ? describeUpdateSource(updateInfo.source) : null;
 
   // 打开“关于与更新”时若还没有版本信息，静默拉取一次最新说明
   useEffect(() => {
@@ -204,8 +206,9 @@ export function SettingsView() {
     setUpdateMsg(t("st.testing"));
     try {
       const info = await ipc.checkUpdate(r.mirror || null, r.proxy || null);
+      const src = describeUpdateSource(info.source);
       setUpdateMsg(
-        t("st.testOkVia", { src: describeUpdateSource(info.source), v: info.latestVersion })
+        t("st.testOkVia", { src: t(src.key, src.vars), v: info.latestVersion })
       );
     } catch (e) {
       setUpdateMsg(t("st.testFailed", { e: String(e) }));
@@ -861,9 +864,11 @@ export function SettingsView() {
               </div>
             </>
           )}
-          {settings.updateMode === "proxy" && (
+          {(settings.updateMode === "mirror" || settings.updateMode === "proxy") && (
             <div className="st-row st-row--col">
-              <label>{t("st.proxyAddr")}</label>
+              <label>
+                {settings.updateMode === "mirror" ? t("st.proxyOptional") : t("st.proxyAddr")}
+              </label>
               <input
                 className="ds-input"
                 value={settings.updateProxy}
@@ -876,11 +881,14 @@ export function SettingsView() {
                   {(normalizeProxyUrl(settings.updateProxy) as { error: string }).error}
                 </div>
               )}
+              {settings.updateMode === "mirror" && (
+                <div className="st-hint">{t("st.mirrorProxyHint")}</div>
+              )}
             </div>
           )}
           <div className="st-row">
             <label>{t("st.currentChannel")}</label>
-            <span className="st-kbd">{describeUpdateEndpoint(settings)}</span>
+            <span className="st-kbd">{t(updateEndpoint.key, updateEndpoint.vars)}</span>
           </div>
           <div className="st-row st-row--col">
             <label>{t("st.releaseNotes")}</label>
@@ -888,7 +896,7 @@ export function SettingsView() {
               <div className="st-release-notes">
                 <div className="st-release-notes__meta">
                   <span>{t("st.latestVersion", { v: updateInfo.latestVersion })}</span>
-                  <span>{describeUpdateSource(updateInfo.source)}</span>
+                  <span>{latestSource && t(latestSource.key, latestSource.vars)}</span>
                 </div>
                 <ReleaseNotes
                   notes={updateInfo.releaseNotes}

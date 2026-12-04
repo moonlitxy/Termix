@@ -266,15 +266,13 @@ pub async fn check_update(
             }
             None => String::new(),
         };
-        let mut asset_digest = asset
-            .and_then(|a| a.digest.as_deref())
-            .and_then(|d| parse_asset_digest(d).ok())
-            .unwrap_or_default();
+        // 对外统一使用 GitHub 原始格式 `sha256:<hex>`，与 download_update 的入参保持一致
+        let mut asset_digest = asset_digest_of(asset);
         if candidate.is_some() {
             // 镜像通道的 JSON 可能被篡改，摘要改由直连 GitHub 复核；
             // 直连也不可用时清空摘要，download_update 会拒绝自动安装。
             match fetch_authoritative_digest(proxy.as_deref()).await {
-                Some(hex) => asset_digest = hex,
+                Some(hex) => asset_digest = format!("sha256:{hex}"),
                 None => {
                     log::warn!(
                         "check_update: cannot verify installer digest via GitHub; automatic update disabled"
@@ -323,7 +321,7 @@ pub async fn download_update(
             "缺少安装包校验值，无法验证更新包；请从 Release 页面手动下载安装".to_string(),
         );
     }
-    let expected = parse_asset_digest(&digest)?;
+    let expected = parse_expected_digest(&digest)?;
     validate_update_url(&url)?;
     tauri::async_runtime::spawn(async move {
         if let Err(e) =
@@ -357,6 +355,26 @@ fn parse_asset_digest(raw: &str) -> Result<String, String> {
         return Err("安装包校验值不是合法的 SHA-256".to_string());
     }
     Ok(hex.to_ascii_lowercase())
+}
+
+/// 提取对外展示 / 传递的摘要：GitHub 原始格式带 `sha256:` 前缀，缺失或非法时为空。
+fn asset_digest_of(asset: Option<&GhAsset>) -> String {
+    asset
+        .and_then(|a| a.digest.as_deref())
+        .and_then(|d| parse_asset_digest(d).ok())
+        .map(|hex| format!("sha256:{hex}"))
+        .unwrap_or_default()
+}
+
+/// 下载入参兼容两种写法：`sha256:<hex>` 与旧版本 check_update 返回的裸 hex。
+/// 统一解析成小写 hex 后再与文件实际摘要比对。
+fn parse_expected_digest(raw: &str) -> Result<String, String> {
+    let value = raw.trim();
+    if value.starts_with("sha256:") {
+        parse_asset_digest(value)
+    } else {
+        parse_asset_digest(&format!("sha256:{value}"))
+    }
 }
 
 /// 流式计算文件 SHA-256（小写 hex）。
@@ -911,6 +929,31 @@ mod tests {
         assert!(parse_asset_digest("md5:abc").is_err());
         assert!(parse_asset_digest(&format!("sha256:{}", "g".repeat(64))).is_err());
         assert!(parse_asset_digest(&format!("sha256:{}", "a".repeat(63))).is_err());
+    }
+
+    #[test]
+    fn parse_expected_digest_accepts_prefixed_and_bare_hex() {
+        let hex = "a".repeat(64);
+        assert_eq!(
+            parse_expected_digest(&format!("sha256:{hex}")).unwrap(),
+            hex
+        );
+        assert_eq!(parse_expected_digest(&hex).unwrap(), hex);
+        assert!(parse_expected_digest("").is_err());
+        assert!(parse_expected_digest("md5:abc").is_err());
+        assert!(parse_expected_digest(&"g".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn asset_digest_keeps_sha256_prefix() {
+        let hex = "b".repeat(64);
+        let asset = GhAsset {
+            name: "Termix.dmg".to_string(),
+            browser_download_url: "https://example.com/Termix.dmg".to_string(),
+            digest: Some(format!("sha256:{hex}")),
+        };
+        assert_eq!(asset_digest_of(Some(&asset)), format!("sha256:{hex}"));
+        assert_eq!(asset_digest_of(None), "");
     }
 
     #[tokio::test]

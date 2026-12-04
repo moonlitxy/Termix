@@ -28,6 +28,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
       - id: check
         name: Check tag commit belongs to main
         shell: bash
@@ -39,6 +44,17 @@ jobs:
           else
             echo "on_main=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Tag $GITHUB_REF_NAME is not on main — skipping release build (dev tags are allowed)."
+          fi
+
+      # 仅在真正发版时拦截版本号漏改；dev tag 仍按约定保持绿色
+      - name: Verify version consistency
+        if: steps.check.outputs.on_main == 'true'
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            bash scripts/check-versions.sh "$GITHUB_REF_NAME"
+          else
+            bash scripts/check-versions.sh
           fi
 
   # macOS：构建 DMG 安装包
@@ -247,6 +263,17 @@ jobs:
         with:
           fetch-depth: 0
 
+      # 带 - 后缀的 tag（如 v1.0.25-beta.1）按预发布处理，避免进入 releases/latest
+      - name: Detect prerelease tag
+        id: meta
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
@@ -264,13 +291,20 @@ jobs:
 
       - name: Generate release notes
         shell: bash
-        run: bash scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+        run: |
+          {
+            printf '## 安装提示\n\n'
+            printf '如应用内自动更新失败，请从 [Releases 页面](https://github.com/moonlitxy/Termix/releases/latest) 手动下载最新安装包。\n'
+            printf 'If automatic update fails, download the latest installer manually from the Releases page above.\n\n'
+            bash scripts/release-notes.sh "$GITHUB_REF_NAME"
+          } > "$RUNNER_TEMP/release-notes.md"
 
       # 先创建 draft，资产上传完成后再显式发布；中途失败最多留下不可见草稿。
       - name: Create draft release
         uses: softprops/action-gh-release@v2
         with:
           draft: true
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           body_path: ${{ runner.temp }}/release-notes.md
           files: release-assets/*
         env:

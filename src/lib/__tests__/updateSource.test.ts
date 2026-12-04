@@ -59,19 +59,49 @@ describe("updateSource 更新源", () => {
     expect(resolveUpdateEndpoint({ ...base, updateMode: "proxy", updateProxy: "" })).toHaveProperty("error");
   });
 
+  it("镜像模式可附带校验代理", () => {
+    const base = {
+      updateMode: "mirror" as const,
+      updateMirror: "gh-proxy",
+      customMirror: "",
+      updateProxy: "127.0.0.1:7890",
+    };
+    expect(resolveUpdateEndpoint(base)).toEqual({
+      mirror: "https://gh-proxy.com/",
+      proxy: "http://127.0.0.1:7890",
+    });
+    expect(
+      resolveUpdateEndpoint({ ...base, updateMirror: CUSTOM_MIRROR_ID, customMirror: "m.example.com" })
+    ).toEqual({ mirror: "https://m.example.com/", proxy: "http://127.0.0.1:7890" });
+    expect(resolveUpdateEndpoint({ ...base, updateProxy: "socks5://127.0.0.1:1080" })).toHaveProperty(
+      "error"
+    );
+    expect(describeUpdateEndpoint(base)).toEqual({
+      key: "update.source.mirrorProxy",
+      vars: { name: UPDATE_MIRRORS[0].name, proxy: "http://127.0.0.1:7890" },
+    });
+  });
+
   it("通道一句话描述", () => {
     expect(
       describeUpdateEndpoint({ updateMode: "direct", updateMirror: "gh-proxy", customMirror: "", updateProxy: "" })
-    ).toBe("直连更新");
-    expect(
-      describeUpdateEndpoint({ updateMode: "mirror", updateMirror: "gh-proxy", customMirror: "", updateProxy: "" })
-    ).toContain("gh-proxy.com");
+    ).toEqual({ key: "update.source.direct" });
+    const mirror = describeUpdateEndpoint({
+      updateMode: "mirror",
+      updateMirror: "gh-proxy",
+      customMirror: "",
+      updateProxy: "",
+    });
+    expect(mirror.key).toBe("update.source.mirror");
+    expect(mirror.vars?.name).toContain("gh-proxy.com");
   });
 
   it("按后端实际连通通道展示（回退时不误导）", () => {
-    expect(describeUpdateSource("direct")).toBe("直连更新");
-    expect(describeUpdateSource("")).toBe("直连更新");
-    expect(describeUpdateSource("https://gh-proxy.com/")).toContain("gh-proxy.com");
-    expect(describeUpdateSource("https://mirror.example.com/")).toContain("mirror.example.com");
+    expect(describeUpdateSource("direct")).toEqual({ key: "update.source.direct" });
+    expect(describeUpdateSource("")).toEqual({ key: "update.source.direct" });
+    expect(describeUpdateSource("https://gh-proxy.com/").vars?.name).toContain("gh-proxy.com");
+    expect(describeUpdateSource("https://mirror.example.com/").vars?.name).toBe(
+      "https://mirror.example.com/"
+    );
   });
 });

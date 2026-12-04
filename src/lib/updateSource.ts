@@ -90,21 +90,23 @@ export function applyMirror(url: string, base: string): string {
 export interface UpdateEndpoint {
   /** 传给后端的镜像基址（直连/代理模式为空串） */
   mirror: string;
-  /** 传给后端的代理地址（不使用为空串） */
+  /** 传给后端的代理地址（镜像模式可选；不使用为空串） */
   proxy: string;
 }
 
 /** 由设置解析本次更新实际走的通道；配置非法时返回错误说明 */
 export function resolveUpdateEndpoint(s: Pick<Settings, "updateMode" | "updateMirror" | "customMirror" | "updateProxy">): UpdateEndpoint | { error: string } {
   if (s.updateMode === "mirror") {
+    const proxy = normalizeProxyUrl(s.updateProxy);
+    if ("error" in proxy) return proxy;
     const id = s.updateMirror || UPDATE_MIRRORS[0].id;
     if (id === CUSTOM_MIRROR_ID) {
       const r = normalizeMirrorBase(s.customMirror);
       if ("error" in r) return r;
-      return { mirror: r.base, proxy: "" };
+      return { mirror: r.base, proxy: proxy.proxy };
     }
     const m = findMirror(id) ?? UPDATE_MIRRORS[0];
-    return { mirror: m.base, proxy: "" };
+    return { mirror: m.base, proxy: proxy.proxy };
   }
   if (s.updateMode === "proxy") {
     const r = normalizeProxyUrl(s.updateProxy);
@@ -115,25 +117,36 @@ export function resolveUpdateEndpoint(s: Pick<Settings, "updateMode" | "updateMi
   return { mirror: "", proxy: "" };
 }
 
+/** 文案键与插值参数，由组件用 `t(key, vars)` 渲染，保持本模块与 i18n 解耦 */
+export interface UpdateText {
+  key: string;
+  vars?: Record<string, string | number>;
+}
+
 /** 设置页/弹窗展示用：当前通道一句话 */
-export function describeUpdateEndpoint(s: Pick<Settings, "updateMode" | "updateMirror" | "customMirror" | "updateProxy">): string {
+export function describeUpdateEndpoint(
+  s: Pick<Settings, "updateMode" | "updateMirror" | "customMirror" | "updateProxy">
+): UpdateText {
   const r = resolveUpdateEndpoint(s);
-  if ("error" in r) return `直连（配置待完善：${r.error}）`;
+  if ("error" in r) return { key: "update.source.incomplete", vars: { e: r.error } };
   if (r.mirror) {
     const hit = UPDATE_MIRRORS.find((m) => m.base === r.mirror);
-    return `镜像加速：${hit ? hit.name : r.mirror}`;
+    const name = hit ? hit.name : r.mirror;
+    return r.proxy
+      ? { key: "update.source.mirrorProxy", vars: { name, proxy: r.proxy } }
+      : { key: "update.source.mirror", vars: { name } };
   }
-  if (r.proxy) return `代理：${r.proxy}`;
-  return "直连更新";
+  if (r.proxy) return { key: "update.source.proxy", vars: { proxy: r.proxy } };
+  return { key: "update.source.direct" };
 }
 
 /**
  * 后端返回的实际连通通道 → 展示文案。
  * 后端可能因所选通道失败而自动回退到其它镜像/直连，界面应如实展示。
  */
-export function describeUpdateSource(source: string): string {
+export function describeUpdateSource(source: string): UpdateText {
   const s = (source ?? "").trim();
-  if (!s || s === "direct") return "直连更新";
+  if (!s || s === "direct") return { key: "update.source.direct" };
   const hit = UPDATE_MIRRORS.find((m) => m.base === s);
-  return `镜像加速：${hit ? hit.name : s}`;
+  return { key: "update.source.mirror", vars: { name: hit ? hit.name : s } };
 }

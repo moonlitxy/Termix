@@ -35,6 +35,8 @@ export function UpdateDialog() {
 
   if (!open || !info) return null;
   const busy = downloading;
+  const canAutoUpdate = Boolean(info.assetUrl && info.assetDigest);
+  const source = describeUpdateSource(info.source);
 
   return (
     <div
@@ -77,8 +79,12 @@ export function UpdateDialog() {
         </div>
 
         <div className="dialog__field">
-          <div className="upd-source">{describeUpdateSource(info.source)}</div>
+          <div className="upd-source">{t(source.key, source.vars)}</div>
         </div>
+
+        {info.assetUrl && !info.assetDigest && (
+          <div className="dialog__field-hint">{t("update.manualOnly")}</div>
+        )}
 
         <div className="dialog__field">
           <div className="dialog__field-label">{t("update.notes")}</div>
@@ -126,7 +132,7 @@ export function UpdateDialog() {
           >
             {t("update.later")}
           </button>
-          {info.assetUrl ? (
+          {canAutoUpdate ? (
             <button
               className="ds-btn ds-btn--brand"
               type="button"

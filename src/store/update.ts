@@ -80,7 +80,7 @@ export const useUpdate = create<UpdateState>((set, get) => ({
 
   download: async () => {
     const info = get().info;
-    if (!info?.hasUpdate || !info.assetUrl) return;
+    if (!info?.hasUpdate || !info.assetUrl || !info.assetDigest) return;
     set({ downloading: true, progress: 0, downloadedPath: null, error: null });
     try {
       const ep = currentEndpoint();
