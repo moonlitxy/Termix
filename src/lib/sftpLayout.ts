@@ -17,15 +17,11 @@ export function shouldAutoFit(
   return lastKey !== key;
 }
 
-/**
- * 底部提示区文本：上传提示 + 已选数量（右键批量操作，Esc 清空）。
- * 文案走调用方传入的翻译函数，保持与界面语言一致。
- */
+/** 底部提示区只在有选中项时展示批量操作说明。 */
 export function selectionHint(
   selectedCount: number,
   t: (key: string, vars?: Record<string, number>) => string
 ): string {
-  const base = t("sftp.dropHint");
-  if (selectedCount <= 0) return base;
-  return base + t("sftp.dropHintSel", { n: selectedCount });
+  if (selectedCount <= 0) return "";
+  return t("sftp.selectionHint", { n: selectedCount });
 }

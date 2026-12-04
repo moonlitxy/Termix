@@ -6,7 +6,12 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { Icon } from "./Icon";
 import { useApp } from "../store/app";
 import { isWindowsPlatform } from "../lib/windowControls";
-import { copyShortcutKey, pasteShortcutKey } from "../lib/shortcuts";
+import {
+  appShortcutKey,
+  copyShortcutKey,
+  pasteShortcutKey,
+  shortcutDisplayLabel,
+} from "../lib/shortcuts";
 import { ipc, onConnectionStatus, HISTORY_CHANGED_EVENT } from "../lib/ipc";
 import { subscribeTerminalOutput } from "../lib/terminalOutput";
 import { highlightPrompt } from "../lib/terminalPrompt";
@@ -16,12 +21,11 @@ import { loadSettings, SETTINGS_CHANGE_EVENT } from "../lib/settings";
 import { broadcastTargets } from "../lib/terminalBroadcast";
 import { scheduleRemoteCwdSync } from "../lib/shellCommand";
 import { extractCdFromLine } from "../lib/cdPath";
-import { createTerminalCommandTracker } from "../lib/terminalCommand";
-import { backendError, useT } from "../lib/i18n";
 import {
-  terminalBufferToText,
-  terminalLogFileName,
-} from "../lib/terminalLog";
+  createTerminalCommandTracker,
+  pastedTextExecutes,
+} from "../lib/terminalCommand";
+import { backendError, useT } from "../lib/i18n";
 import type { Tab } from "../types";
 
 /** 正在建立连接的标签集合：防止同一标签并发发起多次 SSH 连接 */
@@ -71,6 +75,13 @@ const TERMINAL_SEARCH_OPTIONS = {
     activeMatchColorOverviewRuler: "#79c0ff",
   },
 } as const;
+
+async function readClipboardText(): Promise<string> {
+  if ("__TAURI_INTERNALS__" in window) {
+    return ipc.clipboardReadText();
+  }
+  return navigator.clipboard.readText();
+}
 
 export function TerminalView({ tab }: { tab: Tab }) {
   const tr = useT();
@@ -137,8 +148,12 @@ export function TerminalView({ tab }: { tab: Tab }) {
       const current = tabRef.current;
       if (!current.connectionId || !current.shellId) return;
       try {
+        const runNow = pastedTextExecutes(text);
+        // 无换行的粘贴只写入输入缓冲；cwd 同步必须等用户回车后由 onData 跟踪触发。
         await ipc.terminalWrite(current.connectionId, current.shellId, text);
-        scheduleRemoteCwdSync(text, current.connectionId, current.shellId);
+        if (runNow) {
+          scheduleRemoteCwdSync(text, current.connectionId, current.shellId);
+        }
       } catch (e) {
         console.error("terminal clipboard write failed:", e);
       }
@@ -156,7 +171,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
     const pasteClipboard = async () => {
       let text = "";
       try {
-        text = await navigator.clipboard.readText();
+        text = await readClipboardText();
       } catch (e) {
         console.error("terminal paste read failed:", e);
         return;
@@ -280,7 +295,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
       event.preventDefault();
       event.stopPropagation();
       const rect = container.getBoundingClientRect();
-      const menuW = 190;
+      const menuW = 210;
       const menuH = 210;
       setCtxMenu({
         x: Math.max(
@@ -370,23 +385,14 @@ export function TerminalView({ tab }: { tab: Tab }) {
       connectingTabs.add(tab.id);
       terminal.write("Connecting to host...\r\n");
       try {
-        const connId = await ipc.sessionConnect(tab.sessionId);
-        if (cancelled) {
-          // 已卸载，清理这条连接
-          try {
-            await ipc.terminalDestroy(connId, "");
-          } catch {
-            // ignore
-          }
-          return;
-        }
-        const shellId = await ipc.terminalCreate(
-          connId,
+        const { connectionId: connId, shellId } = await ipc.sessionConnectTerminal(
+          tab.sessionId,
           tab.id,
           terminal.cols,
           terminal.rows
         );
         if (cancelled) {
+          // 已卸载，清理这条连接和 shell
           try {
             await ipc.terminalDestroy(connId, shellId);
           } catch {
@@ -557,8 +563,12 @@ export function TerminalView({ tab }: { tab: Tab }) {
     const cur = tabRef.current;
     if (!cur.connectionId || !cur.shellId) return;
     try {
+      const runNow = pastedTextExecutes(text);
+      // 右键粘贴同理：不能因为面板里出现了 cd 命令就提前切换 SFTP 目录。
       await ipc.terminalWrite(cur.connectionId, cur.shellId, text);
-      scheduleRemoteCwdSync(text, cur.connectionId, cur.shellId);
+      if (runNow) {
+        scheduleRemoteCwdSync(text, cur.connectionId, cur.shellId);
+      }
       const trimmed = text.trim();
       if (trimmed && cur.sessionId && text.includes("\n") && !trimmed.includes("\n")) {
         ipc.historyAdd(cur.sessionId, trimmed).catch(() => {});
@@ -591,7 +601,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
     t?.focus();
     let text = "";
     try {
-      text = await navigator.clipboard.readText();
+      text = await readClipboardText();
     } catch (e) {
       console.error("read clipboard failed:", e);
       return;
@@ -608,22 +618,6 @@ export function TerminalView({ tab }: { tab: Tab }) {
       t.focus();
     }
     closeCtxMenu();
-  };
-
-  const handleSaveLog = () => {
-    const t = termRef.current;
-    if (!t) return;
-    const text = terminalBufferToText(t.buffer.active);
-    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = terminalLogFileName(tabRef.current.title);
-    anchor.click();
-    // 延迟释放对象 URL：避免部分 WebView 在下载开始前回收导致保存失败
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    closeCtxMenu();
-    t.focus();
   };
 
   // 查找：复用工具栏的终端内搜索（应用搜索快捷键同一入口）
@@ -770,7 +764,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
             >
               <span>{tr("common.copy")}</span>
               <span className="terminal-view__ctx-shortcut">
-                {copyShortcutKey()}
+                {shortcutDisplayLabel(copyShortcutKey())}
               </span>
             </button>
             <button
@@ -780,7 +774,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
             >
               <span>{tr("common.paste")}</span>
               <span className="terminal-view__ctx-shortcut">
-                {pasteShortcutKey()}
+                {shortcutDisplayLabel(pasteShortcutKey())}
               </span>
             </button>
             <div className="terminal-view__ctx-sep" />
@@ -789,14 +783,10 @@ export function TerminalView({ tab }: { tab: Tab }) {
               className="terminal-view__ctx-item"
               onClick={handleFind}
             >
-              查找
-            </button>
-            <button
-              type="button"
-              className="terminal-view__ctx-item"
-              onClick={handleSaveLog}
-            >
-              保存日志
+              <span>查找</span>
+              <span className="terminal-view__ctx-shortcut">
+                {shortcutDisplayLabel(appShortcutKey("F"))}
+              </span>
             </button>
             <button
               type="button"

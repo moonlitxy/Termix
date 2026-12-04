@@ -447,7 +447,8 @@ export function SftpView() {
     };
   }, []);
 
-  // 系统文件拖入（Tauri webview 事件）：拖到远程文件列表视为上传
+  // 系统文件拖入（Tauri webview 事件）：默认 Tauri 拖拽开启时监听；
+  // 主窗口已改用 HTML5 拖拽以支持会话拖动，此监听保留兼容旧配置。
   useEffect(() => {
     // Tauri 2 默认不注入 window.__TAURI__；内部注入的是 __TAURI_INTERNALS__。
     // 之前用 __TAURI__ 判断会导致整个拖拽监听被跳过，系统文件拖入完全无反应。
@@ -559,16 +560,6 @@ export function SftpView() {
   }, [remoteItems, remotePath, sftpContext]);
 
   // ---- 终端联动操作（原工具栏合并） ----
-
-  const handleClearTerminal = () => {
-    const id = activeTabId;
-    const t = id ? terminalRegistry.get(id) : undefined;
-    if (t && id) {
-      t.clear();
-      t.clearSelection();
-      t.focus();
-    }
-  };
 
   // ---- 快捷命令 ----
 
@@ -1202,14 +1193,6 @@ export function SftpView() {
           <button
             className="ds-btn ds-btn--secondary ds-btn--sm"
             type="button"
-            title={tr("sftp.clearScreen")}
-            onClick={handleClearTerminal}
-          >
-            <Icon name="trash" size={12} />
-          </button>
-          <button
-            className="ds-btn ds-btn--secondary ds-btn--sm"
-            type="button"
             title={tr("sftp.refresh")}
             onClick={handleRefresh}
           >
@@ -1529,19 +1512,17 @@ export function SftpView() {
               <div>{filterQuery ? tr("sftp.noMatch") : tr("sftp.emptyDir")}</div>
             </div>
           )}
-            {filteredItems.length > 0 && (
+            {selectedPaths.length > 0 && (
               <div className="sftp-pane__hint">
                 <span>{selectionHint(selectedPaths.length, tr)}</span>
-                {selectedPaths.length > 0 && (
-                  <button
-                    className="sftp-hint__clear"
-                    type="button"
-                    title={tr("sftp.clearSel")}
-                    onClick={clearSelection}
-                  >
-                    清空
-                  </button>
-                )}
+                <button
+                  className="sftp-hint__clear"
+                  type="button"
+                  title={tr("sftp.clearSel")}
+                  onClick={clearSelection}
+                >
+                  清空
+                </button>
               </div>
             )}
           </div>

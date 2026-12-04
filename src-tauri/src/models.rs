@@ -43,6 +43,13 @@ pub struct SessionInput {
     pub agent_forward: Option<bool>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalSession {
+    pub connection_id: String,
+    pub shell_id: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Group {
@@ -100,7 +107,7 @@ pub struct Snippet {
     pub title: String,
     pub command: String,
     pub variables: String,
-    pub group_id: Option<String>,
+    pub group_ids: Vec<String>,
     pub created_at: i64,
 }
 
@@ -110,7 +117,7 @@ pub struct SnippetInput {
     pub title: String,
     pub command: String,
     pub variables: Option<String>,
-    pub group_id: Option<String>,
+    pub group_ids: Option<Vec<String>>,
 }
 
 // ---- v0.3: 端口转发 ----

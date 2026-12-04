@@ -1,8 +1,9 @@
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 
 use crate::crypto;
@@ -11,10 +12,11 @@ use crate::forward::ForwardService;
 use crate::models::{
     CommandHistory, DiskInfo, ForwardRule, ForwardRuleInput, Group, GroupInput, MasterStatus,
     Metrics, ProcInfo, ServerIpAddresses, ServerIpInfo, Session, SessionExport,
-    SessionImportResult, SessionInput, Snippet, SnippetInput, SysInfo,
+    SessionImportResult, SessionInput, Snippet, SnippetInput, SysInfo, TerminalSession,
 };
 use crate::sftp::{SftpItem, SftpService, TransferTask};
 use crate::ssh::{HostKeyStatus, SshManager};
+use crate::storage;
 
 /// 主密码解锁状态（密钥仅在内存中，不落盘）。
 pub struct MasterService {
@@ -94,6 +96,17 @@ impl AppState {
         Ok(path)
     }
 
+    fn validate_data_dir(value: &str) -> Result<PathBuf, String> {
+        let path = PathBuf::from(value);
+        if !path.is_absolute() {
+            return Err("数据目录必须是绝对路径".into());
+        }
+        if Self::has_dot_components(&path) {
+            return Err("数据目录不能包含 . 或 .. 路径跳转".into());
+        }
+        Ok(path)
+    }
+
     pub fn app_paths(&self) -> AppPaths {
         let configured = self
             .db
@@ -142,6 +155,32 @@ pub struct AppPaths {
     pub default_download_dir: String,
     pub download_dir: String,
     pub portable: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataDirChange {
+    pub data_dir: String,
+    pub restart_required: bool,
+}
+
+fn copy_dir_if_missing(src: &Path, dst: &Path) -> Result<(), String> {
+    if !src.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(dst).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(src).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let target = dst.join(entry.file_name());
+        if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
+            copy_dir_if_missing(&entry.path(), &target)?;
+        } else if entry.file_type().map_err(|e| e.to_string())?.is_file()
+            && !target.exists()
+        {
+            fs::copy(entry.path(), target).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn session_to_input(s: &Session) -> SessionInput {
@@ -920,10 +959,7 @@ pub async fn group_delete(id: String, state: State<'_, AppState>) -> Result<(), 
 }
 
 #[tauri::command]
-pub async fn session_connect(
-    id: String,
-    state: State<'_, AppState>,
-) -> Result<String, String> {
+pub async fn session_connect(id: String, state: State<'_, AppState>) -> Result<String, String> {
     let mut session = state
         .db
         .list_sessions()?
@@ -1002,6 +1038,33 @@ pub async fn session_connect(
             Err(e)
         }
     }
+}
+
+#[tauri::command]
+pub async fn session_connect_terminal(
+    id: String,
+    tab_id: String,
+    cols: u32,
+    rows: u32,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<TerminalSession, String> {
+    let connection_id = session_connect(id, state.clone()).await?;
+    let shell_id = state
+        .ssh
+        .terminal_create(app, &connection_id, tab_id, cols, rows)
+        .await?;
+    let sftp_service = state.sftp.clone();
+    let warmup_connection_id = connection_id.clone();
+    tokio::spawn(async move {
+        if let Err(e) = sftp_service.warmup(&warmup_connection_id).await {
+            log::warn!("sftp: warmup failed conn={warmup_connection_id}: {e}");
+        }
+    });
+    Ok(TerminalSession {
+        connection_id,
+        shell_id,
+    })
 }
 
 /// 前端回填键盘交互认证（2FA）的应答
@@ -1090,6 +1153,12 @@ pub async fn terminal_destroy(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     state.ssh.terminal_destroy(&connection_id, &shell_id).await
+}
+
+#[tauri::command]
+pub fn clipboard_read_text() -> Result<String, String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    clipboard.get_text().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1369,6 +1438,75 @@ pub fn app_paths(state: State<'_, AppState>) -> AppPaths {
 }
 
 #[tauri::command]
+pub async fn pick_directory(initial: Option<String>) -> Result<Option<String>, String> {
+    let mut dialog = rfd::AsyncFileDialog::new();
+    if let Some(value) = initial.filter(|value| !value.trim().is_empty()) {
+        let path = PathBuf::from(value);
+        if path.is_dir() {
+            dialog = dialog.set_directory(path);
+        }
+    }
+    Ok(dialog
+        .pick_folder()
+        .await
+        .map(|folder| folder.path().to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub fn data_dir_set(
+    path: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<DataDirChange, String> {
+    let target = AppState::validate_data_dir(path.trim())?;
+    if target == state.data_dir {
+        return Ok(DataDirChange {
+            data_dir: target.to_string_lossy().into_owned(),
+            restart_required: false,
+        });
+    }
+    fs::create_dir_all(&target).map_err(|e| format!("创建数据目录失败：{e}"))?;
+    let probe = target.join(format!(".termix-write-test-{}", std::process::id()));
+    fs::File::create(&probe).map_err(|e| format!("数据目录不可写：{e}"))?;
+    let _ = fs::remove_file(&probe);
+
+    let target_db = target.join("termix.db");
+    if target_db.exists() {
+        return Err("目标目录已有 termix.db，请选择空目录或手动迁移数据".into());
+    }
+    let tmp_db = target.join("termix.db.switching");
+    let _ = fs::remove_file(&tmp_db);
+    state.db.backup_to(&tmp_db)?;
+
+    let copy_result = (|| -> Result<(), String> {
+        copy_dir_if_missing(&state.data_dir.join("backups"), &target.join("backups"))?;
+        let marker = state.data_dir.join("download_dir.txt");
+        if marker.exists() {
+            fs::copy(&marker, target.join("download_dir.txt")).map_err(|e| e.to_string())?;
+        }
+        fs::rename(&tmp_db, &target_db).map_err(|e| e.to_string())
+    })();
+    if let Err(e) = copy_result {
+        let _ = fs::remove_file(&tmp_db);
+        let _ = fs::remove_file(&target_db);
+        return Err(format!("复制数据目录失败：{e}"));
+    }
+
+    let config_dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("解析配置目录失败：{e}"))?;
+    if let Err(e) = storage::save_custom_data_dir(&config_dir, Some(&target)) {
+        let _ = fs::remove_file(&target_db);
+        return Err(e);
+    }
+    Ok(DataDirChange {
+        data_dir: target.to_string_lossy().into_owned(),
+        restart_required: true,
+    })
+}
+
+#[tauri::command]
 pub fn download_dir_set(
     path: Option<String>,
     state: State<'_, AppState>,
@@ -1418,6 +1556,14 @@ pub async fn snippet_update(
 #[tauri::command]
 pub async fn snippet_delete(id: String, state: State<'_, AppState>) -> Result<(), String> {
     state.db.delete_snippet(&id)
+}
+
+#[tauri::command]
+pub async fn snippet_delete_many(
+    ids: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.db.delete_snippets(&ids)
 }
 
 // ---- v0.3: 端口转发 ----
@@ -2084,6 +2230,9 @@ tmpfs           1000000    100000     900000  10% /run";
         assert!(AppState::validate_download_dir(&dotted.to_string_lossy()).is_err());
         assert!(AppState::validate_download_dir("relative/path").is_err());
         assert!(AppState::validate_download_dir(&custom.to_string_lossy()).is_ok());
+        assert!(AppState::validate_data_dir(&dotted.to_string_lossy()).is_err());
+        assert!(AppState::validate_data_dir("relative/path").is_err());
+        assert!(AppState::validate_data_dir(&custom.to_string_lossy()).is_ok());
 
         let _ = std::fs::remove_dir_all(root);
     }

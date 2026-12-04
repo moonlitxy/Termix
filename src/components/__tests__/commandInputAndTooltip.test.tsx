@@ -89,6 +89,9 @@ describe("GlobalTooltip 与 CommandInput 交互回归", () => {
     expect(appSrc).toContain("commandInputOpen: loadSettings().commandInputDefaultOpen");
     const settingsSrc = readFileSync(join(process.cwd(), "src/components/SettingsView.tsx"), "utf-8");
     expect(settingsSrc).toContain("commandInputDefaultOpen");
+    expect(settingsSrc).toContain('<label className="ds-switch"');
+    expect(settingsSrc).toContain('className="ds-switch__slider"');
+    expect(settingsSrc).toContain("setCommandInputOpen(enabled)");
   });
 
   it("未连接空态隐藏命令输入条且图标使用品牌色", () => {
@@ -208,10 +211,10 @@ describe("GlobalTooltip 与 CommandInput 交互回归", () => {
     expect(sftpSrc).toContain("mtime: 136");
   });
 
-  it("监控页复用连接建立时预取的系统信息", () => {
-    expect(monitorSrc).toContain("s.sysInfo");
+  it("监控页按需加载系统信息，不影响连接建立", () => {
+    expect(monitorSrc).toContain("setSysInfo(info)");
     expect(monitorSrc).toContain("aria-busy");
-    expect(monitorSrc).not.toContain("ipc.systemInfo");
+    expect(monitorSrc).toContain("ipc.systemInfo");
   });
 
   it("终端断开后不自动重连，右键菜单不弹悬浮提示", () => {

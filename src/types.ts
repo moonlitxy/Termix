@@ -26,6 +26,11 @@ export interface AppPaths {
   portable: boolean;
 }
 
+export interface DataDirChange {
+  dataDir: string;
+  restartRequired: boolean;
+}
+
 export interface SessionInput {
   name: string;
   host: string;
@@ -66,6 +71,11 @@ export interface Group {
 export interface GroupInput {
   name: string;
   parentId?: string;
+}
+
+export interface TerminalSession {
+  connectionId: string;
+  shellId: string;
 }
 
 export interface CommandHistory {
@@ -198,7 +208,7 @@ export interface Snippet {
   title: string;
   command: string;
   variables: string;
-  groupId?: string;
+  groupIds: string[];
   createdAt: number;
 }
 
@@ -206,7 +216,7 @@ export interface SnippetInput {
   title: string;
   command: string;
   variables?: string;
-  groupId?: string;
+  groupIds?: string[];
 }
 
 // ---- v0.3: 系统监控 ----

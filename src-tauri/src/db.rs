@@ -1,4 +1,5 @@
 use rusqlite::{params, Connection};
+use std::path::Path;
 use std::sync::Mutex;
 
 use crate::models::{
@@ -31,6 +32,12 @@ impl Db {
                 id TEXT PRIMARY KEY, title TEXT, command TEXT, variables TEXT,
                 group_id TEXT, created_at INTEGER
             );
+            CREATE TABLE IF NOT EXISTS snippet_groups (
+                snippet_id TEXT NOT NULL, group_id TEXT NOT NULL,
+                PRIMARY KEY (snippet_id, group_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_snippet_groups_group
+                ON snippet_groups(group_id);
             CREATE TABLE IF NOT EXISTS forward_rules (
                 id TEXT PRIMARY KEY, rtype TEXT, name TEXT, local_host TEXT, local_port INTEGER,
                 remote_host TEXT, remote_port INTEGER, session_id TEXT, enabled INTEGER DEFAULT 0
@@ -49,7 +56,22 @@ impl Db {
         };
         // 存量库兼容：为旧版本建的 sessions 表补认证三件套字段
         db.ensure_session_auth_columns()?;
+        // 旧版 snippets.group_id 迁移到多对多关系表，保留原列以兼容降级使用。
+        db.migrate_snippet_groups()?;
+        db.deduplicate_snippet_groups()?;
+        db.deduplicate_snippets()?;
         Ok(db)
+    }
+
+    /// 通过 SQLite VACUUM INTO 生成一致性快照，供切换数据目录使用。
+    pub fn backup_to(&self, target: &Path) -> Result<(), String> {
+        if target.exists() {
+            return Err("目标数据库已存在".into());
+        }
+        let c = self.conn.lock().unwrap();
+        c.execute("VACUUM INTO ?1", params![target.to_string_lossy()])
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     /// 存量数据库迁移：sessions 缺列时补列（新库建表已包含，走个空循环）。
@@ -77,6 +99,62 @@ impl Db {
             .map_err(|e| e.to_string())?;
         }
         drop(c);
+        Ok(())
+    }
+
+    fn migrate_snippet_groups(&self) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "INSERT OR IGNORE INTO snippet_groups (snippet_id, group_id)
+             SELECT id, group_id FROM snippets
+             WHERE group_id IS NOT NULL AND trim(group_id) <> ''",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn deduplicate_snippet_groups(&self) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "DELETE FROM snippet_groups
+             WHERE rowid NOT IN (
+               SELECT MIN(rowid)
+               FROM snippet_groups
+               GROUP BY snippet_id, group_id
+             )",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// 历史版本允许同一命令保存多条；启动时按命令合并重复项并保留一条。
+    fn deduplicate_snippets(&self) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "DELETE FROM snippets
+             WHERE id IN (
+               SELECT s.id
+               FROM snippets s
+               JOIN (
+                 SELECT trim(command) AS command_key, MIN(created_at) AS oldest, MIN(id) AS keep_id
+                 FROM snippets
+                 GROUP BY trim(command)
+               ) first ON first.command_key = trim(s.command)
+               WHERE s.id != first.keep_id
+                 AND (s.created_at > first.oldest
+                   OR (s.created_at = first.oldest AND s.id > first.keep_id))
+             )",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        c.execute(
+            "DELETE FROM snippet_groups
+             WHERE snippet_id NOT IN (SELECT id FROM snippets)",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -249,6 +327,13 @@ impl Db {
 
     pub fn delete_group(&self, id: &str) -> Result<(), String> {
         let c = self.conn.lock().unwrap();
+        c.execute("DELETE FROM snippet_groups WHERE group_id=?", params![id])
+            .map_err(|e| e.to_string())?;
+        c.execute(
+            "UPDATE snippets SET group_id=NULL WHERE group_id=?",
+            params![id],
+        )
+        .map_err(|e| e.to_string())?;
         c.execute("DELETE FROM groups WHERE id=?", params![id])
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -311,16 +396,30 @@ impl Db {
     pub fn list_snippets(&self) -> Result<Vec<Snippet>, String> {
         let c = self.conn.lock().unwrap();
         let mut stmt = c
-            .prepare("SELECT id,title,command,variables,group_id,created_at FROM snippets ORDER BY created_at DESC")
+            .prepare(
+                "SELECT s.id,s.title,s.command,s.variables,
+                        COALESCE(GROUP_CONCAT(sg.group_id, '|'), ''),s.created_at
+                 FROM snippets s
+                 LEFT JOIN snippet_groups sg ON sg.snippet_id=s.id
+                 GROUP BY s.id
+                 ORDER BY s.created_at DESC",
+            )
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |r| {
+                let mut group_ids: Vec<String> = r
+                    .get::<_, String>(4)?
+                    .split('|')
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                group_ids.sort();
                 Ok(Snippet {
                     id: r.get(0)?,
                     title: r.get(1)?,
                     command: r.get(2)?,
                     variables: r.get(3)?,
-                    group_id: r.get(4)?,
+                    group_ids,
                     created_at: r.get(5)?,
                 })
             })
@@ -332,30 +431,88 @@ impl Db {
         let id = uuid::Uuid::new_v4().to_string();
         let now = now_ms();
         let variables = input.variables.unwrap_or_else(|| "[]".into());
-        let c = self.conn.lock().unwrap();
-        c.execute(
+        let mut group_ids = input.group_ids.unwrap_or_default();
+        group_ids.sort();
+        group_ids.dedup();
+        let legacy_group_id = group_ids.first().cloned();
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
             "INSERT INTO snippets (id,title,command,variables,group_id,created_at) VALUES (?,?,?,?,?,?)",
-            params![id, input.title, input.command, variables, input.group_id, now],
+            params![
+                id,
+                input.title,
+                input.command,
+                variables,
+                legacy_group_id,
+                now
+            ],
         )
         .map_err(|e| e.to_string())?;
+        for group_id in &group_ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO snippet_groups (snippet_id,group_id) VALUES (?,?)",
+                params![id, group_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(id)
     }
 
     pub fn update_snippet(&self, id: &str, input: SnippetInput) -> Result<(), String> {
         let variables = input.variables.unwrap_or_else(|| "[]".into());
-        let c = self.conn.lock().unwrap();
-        c.execute(
+        let mut group_ids = input.group_ids.unwrap_or_default();
+        group_ids.sort();
+        group_ids.dedup();
+        let legacy_group_id = group_ids.first().cloned();
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
             "UPDATE snippets SET title=?,command=?,variables=?,group_id=? WHERE id=?",
-            params![input.title, input.command, variables, input.group_id, id],
+            params![input.title, input.command, variables, legacy_group_id, id],
         )
         .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM snippet_groups WHERE snippet_id=?",
+            params![id],
+        )
+        .map_err(|e| e.to_string())?;
+        for group_id in &group_ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO snippet_groups (snippet_id,group_id) VALUES (?,?)",
+                params![id, group_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
     pub fn delete_snippet(&self, id: &str) -> Result<(), String> {
-        let c = self.conn.lock().unwrap();
-        c.execute("DELETE FROM snippets WHERE id=?", params![id])
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM snippet_groups WHERE snippet_id=?", params![id])
             .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM snippets WHERE id=?", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn delete_snippets(&self, ids: &[String]) -> Result<(), String> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(|e| e.to_string())?;
+        for id in ids {
+            tx.execute("DELETE FROM snippet_groups WHERE snippet_id=?", params![id])
+                .map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM snippets WHERE id=?", params![id])
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -539,6 +696,26 @@ mod tests {
 
     fn test_db() -> Db {
         Db::open(":memory:").unwrap()
+    }
+
+    #[test]
+    fn backup_to_creates_consistent_snapshot() {
+        let db = test_db();
+        db.create_group(GroupInput {
+            name: "生产".into(),
+            parent_id: None,
+        })
+        .unwrap();
+        let target = std::env::temp_dir().join(format!(
+            "termix-db-backup-{}-{}.db",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_file(&target);
+        db.backup_to(&target).unwrap();
+        let copy = Db::open(target.to_str().unwrap()).unwrap();
+        assert_eq!(copy.list_groups().unwrap()[0].name, "生产");
+        let _ = std::fs::remove_file(&target);
     }
 
     fn session_input(name: &str) -> SessionInput {
@@ -797,17 +974,30 @@ mod tests {
     #[test]
     fn snippet_crud() {
         let db = test_db();
+        let g1 = db
+            .create_group(GroupInput {
+                name: "生产".into(),
+                parent_id: None,
+            })
+            .unwrap();
+        let g2 = db
+            .create_group(GroupInput {
+                name: "测试".into(),
+                parent_id: None,
+            })
+            .unwrap();
         let id = db
             .create_snippet(SnippetInput {
                 title: "重启服务".into(),
                 command: "sudo systemctl restart nginx".into(),
                 variables: None,
-                group_id: None,
+                group_ids: Some(vec![g1.clone(), g2.clone()]),
             })
             .unwrap();
         let list = db.list_snippets().unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].title, "重启服务");
+        assert_eq!(list[0].group_ids.len(), 2);
         // variables 默认存 "[]"
         assert_eq!(list[0].variables, "[]");
 
@@ -817,16 +1007,170 @@ mod tests {
                 title: "重启服务v2".into(),
                 command: "sudo systemctl restart nginx && echo done".into(),
                 variables: Some("[{\"k\":\"port\",\"v\":\"8080\"}]".into()),
-                group_id: None,
+                group_ids: Some(vec![g2.clone()]),
             },
         )
         .unwrap();
         let list = db.list_snippets().unwrap();
         assert_eq!(list[0].title, "重启服务v2");
+        assert_eq!(list[0].group_ids, vec![g2.clone()]);
         assert!(list[0].variables.contains("8080"));
+
+        db.delete_group(&g2).unwrap();
+        assert!(db.list_snippets().unwrap()[0].group_ids.is_empty());
 
         db.delete_snippet(&id).unwrap();
         assert!(db.list_snippets().unwrap().is_empty());
+    }
+
+    #[test]
+    fn legacy_snippet_group_is_migrated() {
+        let db = test_db();
+        let group_id = db
+            .create_group(GroupInput {
+                name: "历史分组".into(),
+                parent_id: None,
+            })
+            .unwrap();
+        let snippet_id = db
+            .create_snippet(SnippetInput {
+                title: "legacy".into(),
+                command: "echo legacy".into(),
+                variables: None,
+                group_ids: Some(vec![group_id.clone()]),
+            })
+            .unwrap();
+        {
+            let c = db.conn.lock().unwrap();
+            c.execute("DELETE FROM snippet_groups", []).unwrap();
+            c.execute(
+                "UPDATE snippets SET group_id=? WHERE id=?",
+                params![group_id, snippet_id],
+            )
+            .unwrap();
+        }
+        db.migrate_snippet_groups().unwrap();
+        assert_eq!(
+            db.list_snippets().unwrap()[0].group_ids,
+            vec![group_id]
+        );
+    }
+
+    #[test]
+    fn duplicate_snippet_group_links_are_deduplicated() {
+        let db = test_db();
+        let group_id = db
+            .create_group(GroupInput {
+                name: "生产".into(),
+                parent_id: None,
+            })
+            .unwrap();
+        let snippet_id = db
+            .create_snippet(SnippetInput {
+                title: "重复关联".into(),
+                command: "echo dup".into(),
+                variables: None,
+                group_ids: Some(vec![group_id.clone()]),
+            })
+            .unwrap();
+        {
+            let c = db.conn.lock().unwrap();
+            // 当前 schema 已有复合主键；只有模拟旧库的无主键结构，
+            // 才能真实复现同一对关联被写入两次的历史脏数据。
+            c.execute("DROP TABLE snippet_groups", []).unwrap();
+            c.execute(
+                "CREATE TABLE snippet_groups (
+                   snippet_id TEXT NOT NULL,
+                   group_id TEXT NOT NULL
+                 )",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO snippet_groups (snippet_id,group_id) VALUES (?,?)",
+                params![snippet_id, group_id],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT OR IGNORE INTO snippet_groups (snippet_id,group_id) VALUES (?,?)",
+                params![snippet_id, group_id],
+            )
+            .unwrap();
+        }
+        db.deduplicate_snippet_groups().unwrap();
+        assert_eq!(db.list_snippets().unwrap()[0].group_ids, vec![group_id]);
+    }
+
+    #[test]
+    fn duplicate_snippets_with_the_same_command_are_removed() {
+        let db = test_db();
+        let group_id = db
+            .create_group(GroupInput {
+                name: "生产".into(),
+                parent_id: None,
+            })
+            .unwrap();
+        let created_at = 1_000;
+        let mut ids = Vec::new();
+        for title in ["a", "b", "c"] {
+            let id = uuid::Uuid::new_v4().to_string();
+            {
+                let c = db.conn.lock().unwrap();
+                c.execute(
+                    "INSERT INTO snippets
+                       (id,title,command,variables,group_id,created_at)
+                     VALUES (?,?,?,'[]',NULL,?)",
+                    params![id, title, "echo duplicate", created_at],
+                )
+                .unwrap();
+                c.execute(
+                    "INSERT INTO snippet_groups (snippet_id,group_id) VALUES (?,?)",
+                    params![id, group_id],
+                )
+                .unwrap();
+            }
+            ids.push(id);
+        }
+        db.deduplicate_snippets().unwrap();
+
+        let list = db.list_snippets().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].command, "echo duplicate");
+        assert_eq!(list[0].group_ids, vec![group_id]);
+    }
+
+    #[test]
+    fn batch_delete_snippets_removes_group_links() {
+        let db = test_db();
+        let group_id = db
+            .create_group(GroupInput {
+                name: "生产".into(),
+                parent_id: None,
+            })
+            .unwrap();
+        let a = db
+            .create_snippet(SnippetInput {
+                title: "a".into(),
+                command: "echo a".into(),
+                variables: None,
+                group_ids: Some(vec![group_id]),
+            })
+            .unwrap();
+        let b = db
+            .create_snippet(SnippetInput {
+                title: "b".into(),
+                command: "echo b".into(),
+                variables: None,
+                group_ids: None,
+            })
+            .unwrap();
+        db.delete_snippets(&[a, b]).unwrap();
+        assert!(db.list_snippets().unwrap().is_empty());
+        let c = db.conn.lock().unwrap();
+        let links: i64 = c
+            .query_row("SELECT COUNT(*) FROM snippet_groups", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(links, 0);
     }
 
     #[test]

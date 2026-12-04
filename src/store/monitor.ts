@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { ipc } from "../lib/ipc";
 import { loadSettings, SETTINGS_CHANGE_EVENT } from "../lib/settings";
-import type { Metrics, SysInfo } from "../types";
+import type { Metrics } from "../types";
 
 /**
  * 全局共享的监控数据源（单一轮询循环）。
@@ -17,10 +17,6 @@ import type { Metrics, SysInfo } from "../types";
 const STALE_MS = 15_000;
 
 /** 从 CPU 型号中提取主频（如 "Intel(R) Xeon(R) CPU @ 2.50GHz" → "2.50 GHz"） */
-export function extractCpuFreq(model: string): string {
-  const m = model.match(/@\s*([\d.]+)\s*GHz/i);
-  return m ? `${m[1]} GHz` : "";
-}
 
 /** 统一监控连接推导：优先当前激活的已连接标签，其次 SFTP 面板绑定的已连接会话。
     两个展示模块共用同一规则，保证切换标签后数据源同步。 */
@@ -61,16 +57,9 @@ export function computeUptimeSec(
   return uptimeBase.uptime + Math.max(0, (nowTs - uptimeBase.ts) / 1000);
 }
 
-export interface CpuMeta {
-  cores: number;
-  freq: string;
-}
-
 interface MonitorSnapshot {
   metrics: Metrics;
   netSpeed: { rx: number; tx: number };
-  cpuMeta: CpuMeta | null;
-  sysInfo: SysInfo | null;
   cpuHist: number[];
   lastSampleAt: number;
   uptimeBase: { uptime: number; ts: number };
@@ -85,9 +74,6 @@ interface MonitorState {
   connectionId: string | null;
   metrics: Metrics | null;
   netSpeed: { rx: number; tx: number };
-  cpuMeta: CpuMeta | null;
-  /** 连接建立时一次性获取的系统信息，监控页直接复用，避免打开时再等待 */
-  sysInfo: SysInfo | null;
   /** CPU 使用率滚动历史（近 60 个采样），驱动迷你曲线 */
   cpuHist: number[];
   /** 最近一次成功采样的本地时刻 */
@@ -131,26 +117,6 @@ function startPolling(
   tickTimer = window.setInterval(() => set({ nowTs: Date.now() }), 1000);
 
   // 连接建立时获取一次系统信息（OS/内核/CPU/内存），监控页复用，避免打开时等待。
-  ipc
-    .systemInfo(connId)
-    .then((info) => {
-      const cpuMeta = {
-        cores: info.cpuCores,
-        freq: extractCpuFreq(info.cpuModel),
-      };
-      snapshotCache.set(connId, {
-        ...(snapshotCache.get(connId) ?? {}),
-        cpuMeta,
-        sysInfo: info,
-      });
-      if (get().connectionId === connId) {
-        set({ cpuMeta, sysInfo: info });
-      }
-    })
-    .catch(() => {
-      /* ignore */
-    });
-
   let busy = false;
   let lastTs = 0;
   let lastSample: Metrics | null = null;
@@ -183,8 +149,6 @@ function startPolling(
           snapshotCache.set(connId, {
             metrics: m,
             netSpeed,
-            cpuMeta: s.cpuMeta,
-            sysInfo: s.sysInfo,
             cpuHist,
             lastSampleAt: ts,
             uptimeBase,
@@ -220,8 +184,6 @@ const EMPTY = {
   connectionId: null as string | null,
   metrics: null as Metrics | null,
   netSpeed: { rx: 0, tx: 0 },
-  cpuMeta: null as CpuMeta | null,
-  sysInfo: null as SysInfo | null,
   cpuHist: [] as number[],
   lastSampleAt: 0,
   uptimeBase: { uptime: 0, ts: 0 },
@@ -259,23 +221,6 @@ export const useMonitor = create<MonitorState>((set, get) => ({
       prefetching.add(connId);
       const ts = Date.now();
       void Promise.all([
-        ipc
-          .systemInfo(connId)
-          .then((info) => {
-            const cpuMeta = {
-              cores: info.cpuCores,
-              freq: extractCpuFreq(info.cpuModel),
-            };
-            snapshotCache.set(connId, {
-              ...(snapshotCache.get(connId) ?? {}),
-              cpuMeta,
-              sysInfo: info,
-            });
-            if (get().connectionId === connId) {
-              set((s) => (s.cpuMeta ? {} : { cpuMeta, sysInfo: info }));
-            }
-          })
-          .catch(() => {}),
         ipc
           .monitorMetrics(connId)
           .then((m) => {

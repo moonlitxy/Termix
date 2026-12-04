@@ -45,7 +45,6 @@ const BLOCKS: HelpBlock[] = [
       "同步输入：状态栏「同步输入」开启后，本终端输入会同步写到其他已连接标签（含分屏）",
       "复制粘贴：选中文本后右键「复制」或按 Cmd/Ctrl+C；粘贴会直接发送到终端",
       "终端内搜索：按 Ctrl+F 高亮搜索当前终端输出",
-      "保存日志：终端右键菜单「保存日志」将当前缓冲区导出为 .log 文件",
       "断开处理：连接断开后不会自动重连，点击标签栏右侧的连接按钮手动恢复",
       "空闲保活：SSH 每 30 秒发送心跳，连续 3 次无响应判定断线",
     ],
@@ -93,7 +92,7 @@ const BLOCKS: HelpBlock[] = [
     icon: "scroll-text",
     title: "命令片段与快捷命令",
     items: [
-      "命令片段：集中管理常用命令，支持 {{var}} 变量占位符，可一键插入终端",
+      "命令片段：按分组管理常用命令，一个片段可属于多个分组，支持全选与批量删除",
       "快捷命令：默认展示当前连接分组和未分组片段，按关键字过滤后一键发送",
       "变量填充：包含占位符的片段在发送前弹出表单，填写后自动替换",
       "历史互通：终端直接输入 / 底部输入框 / 快捷命令写入同一份命令历史",
@@ -141,7 +140,7 @@ const BLOCKS: HelpBlock[] = [
       },
       {
         q: "数据保存在哪里？",
-        a: "正式安装版使用系统应用数据目录；开发调试版使用项目内 .termix-data/ 目录（已 gitignore，不会提交）。",
+        a: "默认使用系统应用数据目录（开发调试版为项目内 .termix-data/），可在「设置 → 文件与数据」中选择新数据目录；现有数据库和备份会复制过去，重启后生效。",
       },
       {
         q: "误删的会话能恢复吗？",
@@ -199,7 +198,6 @@ const BLOCKS_EN: HelpBlock[] = [
       "Broadcast input: enable it in the status bar to mirror keystrokes to other connected tabs (split panes included)",
       "Copy/paste: select then right-click “Copy” or Cmd/Ctrl+C; paste is sent directly to the terminal",
       "Search: Ctrl+F highlights matches in the current terminal buffer",
-      "Save log: terminal context menu exports the current buffer to a .log file",
       "Disconnects: no automatic reconnect; use the connect button at the right of the tab bar to restore",
       "Keepalive: a heartbeat every 30s; 3 missed responses mark the link dead",
     ],
@@ -246,7 +244,7 @@ const BLOCKS_EN: HelpBlock[] = [
     icon: "scroll-text",
     title: "Snippets & quick commands",
     items: [
-      "Snippets: manage frequent commands with {{var}} placeholders and insert them into the terminal",
+      "Snippets: grouped commands can belong to multiple groups, with select-all and batch delete",
       "Quick commands: shows the current connection group and ungrouped snippets; filter and send with one click",
       "Variables: snippets with placeholders prompt for values before sending",
       "Shared history: terminal input, the bottom bar and quick commands write to the same per-session history",
@@ -294,7 +292,7 @@ const BLOCKS_EN: HelpBlock[] = [
       },
       {
         q: "Where is data stored?",
-        a: "Release builds use the OS app-data directory; dev builds use .termix-data/ in the repo (gitignored).",
+        a: "The OS app-data directory is used by default (dev builds use .termix-data/). Choose another data directory in Settings → Files & data; existing data is copied and applied after restart.",
       },
       {
         q: "Can I recover a deleted session?",

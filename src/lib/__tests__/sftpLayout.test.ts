@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { selectionHint, shouldAutoFit } from "../sftpLayout";
 
 const t = (key: string, vars?: Record<string, number>) =>
-  key === "sftp.dropHintSel" ? ` · selected ${vars?.n}` : "drop here";
+  key === "sftp.selectionHint" ? `selected ${vars?.n}` : "";
 
 describe("sftpLayout 列表稳定性", () => {
   it("选中后提示只出现在底部，不推动列表", () => {
-    expect(selectionHint(0, t)).toBe("drop here");
+    expect(selectionHint(0, t)).toBe("");
     expect(selectionHint(2, t)).toContain("selected 2");
   });
 

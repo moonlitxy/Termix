@@ -317,7 +317,10 @@ export const useApp = create<AppState>((set, get) => ({
     const navigation = switchRemotePath(
       get().remotePaths,
       previous
-        ? { connectionId: previous.connectionId, path: get().remotePath }
+        ? {
+            connectionId: previous.connectionId,
+            path: get().remotePath,
+          }
         : null,
       connectionId
     );

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createTerminalCommandTracker } from "../terminalCommand";
+import {
+  createTerminalCommandTracker,
+  pastedTextExecutes,
+} from "../terminalCommand";
 
 describe("终端命令跟踪", () => {
   it("普通输入在回车时生成命令", () => {
@@ -41,5 +44,16 @@ describe("终端命令跟踪", () => {
       "cd /a",
       "cd /b",
     ]);
+  });
+
+  it("粘贴内容绕过 onData 时，回车仍从终端缓冲补取命令", () => {
+    const tracker = createTerminalCommandTracker();
+    expect(tracker.feed("\r", () => "cd /tmp")).toEqual(["cd /tmp"]);
+  });
+
+  it("只有带换行的粘贴内容会立即执行", () => {
+    expect(pastedTextExecutes("cd /tmp")).toBe(false);
+    expect(pastedTextExecutes("cd /tmp\n")).toBe(true);
+    expect(pastedTextExecutes("cd /tmp\r")).toBe(true);
   });
 });

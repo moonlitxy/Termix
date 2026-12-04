@@ -24,6 +24,11 @@ export function pasteShortcutKey(): string {
   return isWindowsPlatform() ? "Ctrl+V" : "⌘V";
 }
 
+/** 菜单中展示快捷键时拉开修饰键与主键的间距。 */
+export function shortcutDisplayLabel(shortcut: string): string {
+  return shortcut.replace(/\+/g, " + ").replace(/^⌘/, "⌘ ");
+}
+
 export function zoomShortcutLabel(): string {
   return isWindowsPlatform() ? "Ctrl + / -" : "⌘ + / -";
 }

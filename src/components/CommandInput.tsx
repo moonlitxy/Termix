@@ -8,7 +8,10 @@ import {
   HISTORY_RETENTION_LIMIT,
   sortHistoryDesc,
 } from "../lib/history";
-import { filterQuickSnippets } from "../lib/quickSnippets";
+import {
+  filterQuickSnippets,
+  findSnippetByCommand,
+} from "../lib/quickSnippets";
 import { scheduleRemoteCwdSync } from "../lib/shellCommand";
 import { terminalRegistry } from "../lib/terminalRegistry";
 import { selectWorkspaceTargetTab } from "../lib/workspaceTarget";
@@ -34,10 +37,12 @@ export function CommandInput() {
   const [snippetQuery, setSnippetQuery] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [addingHistoryId, setAddingHistoryId] = useState<string | null>(null);
+  const addingSnippetRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const histSearchRef = useRef<HTMLInputElement>(null);
   const historyBtnRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const snippetsPopoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open) {
@@ -168,15 +173,21 @@ export function CommandInput() {
     id: string
   ) => {
     e.stopPropagation();
-    if (addingHistoryId) return;
+    if (addingSnippetRef.current) return;
+    addingSnippetRef.current = true;
     setAddingHistoryId(id);
     try {
+      const existing = await ipc.snippetList();
+      if (findSnippetByCommand(existing, cmd)) {
+        toast.warning(t("cmdinput.addSnippetExists"));
+        return;
+      }
       const title = cmd.length > 80 ? cmd.slice(0, 77) + "..." : cmd;
       await ipc.snippetCreate({
         title,
         command: cmd,
         variables: "[]",
-        groupId: currentGroupId,
+        groupIds: currentGroupId ? [currentGroupId] : [],
       });
       toast.success(t("cmdinput.addSnippetDone"));
       if (snippetsOpen) {
@@ -185,6 +196,7 @@ export function CommandInput() {
     } catch (error) {
       toast.error(String(error));
     } finally {
+      addingSnippetRef.current = false;
       setAddingHistoryId(null);
     }
   };
@@ -206,6 +218,20 @@ export function CommandInput() {
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, [histOpen]);
+
+  useEffect(() => {
+    if (!snippetsOpen) return;
+    const handler = (e: MouseEvent) => {
+      if (
+        snippetsPopoverRef.current &&
+        !snippetsPopoverRef.current.contains(e.target as Node)
+      ) {
+        setSnippetsOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [snippetsOpen]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
@@ -292,7 +318,12 @@ export function CommandInput() {
         {t("sftp.quickCmdTitle")}
       </button>
       {snippetsOpen && (
-        <div className="command-input__popover" role="dialog" aria-label={t("sftp.quickCmdTitle")}>
+        <div
+          className="command-input__popover"
+          ref={snippetsPopoverRef}
+          role="dialog"
+          aria-label={t("sftp.quickCmdTitle")}
+        >
           <div className="command-input__popover-head">
             <span className="command-input__popover-title">{t("sftp.quickCmdTitle")}</span>
           </div>
@@ -451,21 +482,21 @@ export function CommandInput() {
                     <button
                       type="button"
                       className="ds-btn ds-btn--xs ds-btn--secondary command-input__history-action-btn"
-                      title={t("cmdinput.copyTitle")}
-                      onClick={(e) => void copyCommand(e, h.command, h.id)}
-                    >
-                      <Icon name={copiedId === h.id ? "check-circle" : "copy"} size={11} />
-                      {copiedId === h.id ? t("cmdinput.copied") : t("common.copy")}
-                    </button>
-                    <button
-                      type="button"
-                      className="ds-btn ds-btn--xs ds-btn--secondary command-input__history-action-btn"
                       title={t("cmdinput.addSnippetTitle")}
                       disabled={addingHistoryId === h.id}
                       onClick={(e) => void addToSnippets(e, h.command, h.id)}
                     >
                       <Icon name="plus" size={11} />
                       {t("cmdinput.addSnippet")}
+                    </button>
+                    <button
+                      type="button"
+                      className="ds-btn ds-btn--xs ds-btn--secondary command-input__history-action-btn"
+                      title={t("cmdinput.copyTitle")}
+                      onClick={(e) => void copyCommand(e, h.command, h.id)}
+                    >
+                      <Icon name={copiedId === h.id ? "check-circle" : "copy"} size={11} />
+                      {copiedId === h.id ? t("cmdinput.copied") : t("common.copy")}
                     </button>
                     <button
                       type="button"

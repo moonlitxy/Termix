@@ -338,29 +338,35 @@ fn meta_matches_upload(
         && meta.transferred <= total
 }
 
+#[derive(Clone)]
 pub struct SftpService {
     ssh: Arc<SshManager>,
-    sessions: Mutex<HashMap<String, Arc<SftpSession>>>,
+    sessions: Arc<Mutex<HashMap<String, Arc<SftpSession>>>>,
     tasks: Arc<Mutex<HashMap<String, TransferTask>>>,
     cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     pauses: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     /// 已被删除/清空但后台循环尚未退出的任务：抑制其终止事件，避免重新出现在队列里。
     removed_tasks: Arc<Mutex<HashSet<String>>>,
     /// 连接 → uid/gid 名称映射缓存
-    idmap: Mutex<HashMap<String, IdMap>>,
+    idmap: Arc<Mutex<HashMap<String, IdMap>>>,
 }
 
 impl SftpService {
     pub fn new(ssh: Arc<SshManager>) -> Self {
         Self {
             ssh,
-            sessions: Mutex::new(HashMap::new()),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
             tasks: Arc::new(Mutex::new(HashMap::new())),
             cancels: Arc::new(Mutex::new(HashMap::new())),
             pauses: Arc::new(Mutex::new(HashMap::new())),
             removed_tasks: Arc::new(Mutex::new(HashSet::new())),
-            idmap: Mutex::new(HashMap::new()),
+            idmap: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// 提前打开 SFTP 子系统；连接成功后调用，可减少文件面板首次绑定时的等待。
+    pub async fn warmup(&self, connection_id: &str) -> Result<(), String> {
+        self.session(connection_id).await.map(|_| ())
     }
 
     async fn session(&self, connection_id: &str) -> Result<Arc<SftpSession>, String> {

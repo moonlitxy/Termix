@@ -8,7 +8,7 @@ import { resBarColor, resTextColor } from "../lib/resColor";
 import { formatBytePair, formatBytes } from "../lib/formatBytes";
 import { useT } from "../lib/i18n";
 import { toast } from "../store/feedback";
-import type { ProcInfo, ServerIpAddresses } from "../types";
+import type { ProcInfo, ServerIpAddresses, SysInfo } from "../types";
 
 function polyline(points: number[], width = 600, height = 160): string {
   if (points.length === 0) return "";
@@ -36,7 +36,7 @@ export function MonitorView() {
   const metrics = useMonitor((s) => s.metrics);
   const netSpeed = useMonitor((s) => s.netSpeed);
   const cpuHist = useMonitor((s) => s.cpuHist);
-  const sysInfo = useMonitor((s) => s.sysInfo);
+  const [sysInfo, setSysInfo] = useState<SysInfo | null>(null);
 
   const connectionId = selectMonitorConnection(sftpContext, tabs, activeTabId);
 
@@ -49,6 +49,15 @@ export function MonitorView() {
     let stopped = false;
     let pv: number | undefined;
     let pendingIp = false;
+    const loadSysInfo = async () => {
+      try {
+        const info = await ipc.systemInfo(connectionId);
+        if (!stopped) setSysInfo(info);
+      } catch {
+        if (!stopped) setSysInfo(null);
+      }
+    };
+    void loadSysInfo();
     const loadIps = async () => {
       if (pendingIp) return;
       pendingIp = true;

@@ -99,7 +99,6 @@ export function SidebarStats() {
 
   const metrics = useMonitor((s) => s.metrics);
   const netSpeed = useMonitor((s) => s.netSpeed);
-  const cpuMeta = useMonitor((s) => s.cpuMeta);
   const connectionId = selectMonitorConnection(sftpContext, tabs, activeTabId);
   const connectionTab =
     tabs.find((tab) => tab.connectionId === connectionId) ??
@@ -160,11 +159,7 @@ export function SidebarStats() {
   const load = metrics
     ? `${metrics.load1.toFixed(2)} ${metrics.load5.toFixed(2)} ${metrics.load15.toFixed(2)}`
     : "-";
-  const loadTitle = metrics
-    ? cpuMeta?.cores
-      ? t("stats.loadTitleCores", { n: cpuMeta.cores })
-      : t("stats.loadTitle")
-    : undefined;
+  const loadTitle = metrics ? t("stats.loadTitle") : undefined;
   const copyInfo = async () => {
     try {
       await navigator.clipboard.writeText(
@@ -206,18 +201,11 @@ export function SidebarStats() {
         label="CPU"
         value={metrics ? cpu : 0}
         ready={!!metrics}
-        detail={cpuMeta?.cores ? t("stats.cores", { n: cpuMeta.cores }) : undefined}
         title={
           metrics
             ? t("stats.cpuDetail", {
                 cpu,
-                extra:
-                  cpuMeta?.cores || cpuMeta?.freq
-                    ? t("stats.cpuCoresFreq", {
-                        cores: cpuMeta?.cores ? t("stats.cores", { n: cpuMeta.cores }) : "",
-                        freq: cpuMeta?.freq ? ` · ${cpuMeta.freq}` : "",
-                      })
-                    : "",
+                extra: "",
               })
             : t("stats.cpuWaiting")
         }

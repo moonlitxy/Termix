@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { filterQuickSnippets } from "../quickSnippets";
+import { filterQuickSnippets, findSnippetByCommand } from "../quickSnippets";
 import type { Snippet } from "../../types";
 
 function snippet(
   id: string,
-  groupId: string | undefined,
+  groupIds: string[],
   command = id
 ): Snippet {
   return {
@@ -12,23 +12,23 @@ function snippet(
     title: id,
     command,
     variables: "[]",
-    groupId,
+    groupIds,
     createdAt: 0,
   };
 }
 
 describe("filterQuickSnippets", () => {
   const snippets = [
-    snippet("current", "g1"),
-    snippet("other", "g2"),
-    snippet("none", undefined),
+    snippet("current", ["g1"]),
+    snippet("other", ["g2"]),
+    snippet("none", []),
+    snippet("shared", ["g1", "g2"]),
   ];
 
   it("shows the current group and ungrouped snippets", () => {
-    expect(filterQuickSnippets(snippets, "g1").map((item) => item.id)).toEqual([
-      "current",
-      "none",
-    ]);
+    expect(filterQuickSnippets(snippets, "g1").map((item) => item.id)).toEqual(
+      ["current", "none", "shared"]
+    );
   });
 
   it("shows only ungrouped snippets when the connection has no group", () => {
@@ -42,5 +42,30 @@ describe("filterQuickSnippets", () => {
     expect(
       filterQuickSnippets(snippets, "g1", "NONE").map((item) => item.id)
     ).toEqual(["none"]);
+  });
+
+  it("deduplicates snippets with the same command", () => {
+    const duplicated = [
+      snippet("same-a", ["g1"]),
+      snippet("same-b", ["g2"]),
+      snippet("unique", []),
+    ];
+    expect(filterQuickSnippets(duplicated, "g1").map((item) => item.id)).toEqual([
+      "same-a",
+      "unique",
+    ]);
+    expect(filterQuickSnippets(duplicated, undefined).map((item) => item.id)).toEqual(
+      ["unique"]
+    );
+  });
+});
+
+describe("findSnippetByCommand", () => {
+  it("matches the same command after trimming whitespace", () => {
+    const snippets = [snippet("one", ["g1"], "  systemctl status nginx  ")];
+    expect(findSnippetByCommand(snippets, "systemctl status nginx")?.id).toBe(
+      "one"
+    );
+    expect(findSnippetByCommand(snippets, "df -h")).toBeUndefined();
   });
 });

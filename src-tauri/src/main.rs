@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use tauri::Manager;
-use termix::{commands, db, updater};
+use termix::{commands, db, storage, updater};
 
 struct StoragePaths {
     data_dir: PathBuf,
@@ -104,67 +104,113 @@ fn resolve_storage(
     install_dir: Option<&Path>,
     legacy_data_dir: &Path,
     system_download_dir: Option<&Path>,
+    custom_data_dir: Option<&Path>,
 ) -> Result<StoragePaths, String> {
     #[cfg(not(target_os = "windows"))]
     let _ = install_dir;
 
+    let mut standard = None;
     if debug {
         let data_dir = repo_data_dir();
         fs::create_dir_all(&data_dir).map_err(|e| format!("create data dir failed: {e}"))?;
         let default_download_dir = data_dir.join("downloads");
         let _ = fs::create_dir_all(&default_download_dir);
-        return Ok(StoragePaths {
+        standard = Some(StoragePaths {
             data_dir,
             default_download_dir,
             portable: false,
         });
-    }
-
-    #[cfg(target_os = "windows")]
-    if let Some(install_dir) = install_dir {
-        let data_dir = portable_data_dir(install_dir);
-        let data_ready = fs::create_dir_all(&data_dir).is_ok() && dir_writable(&data_dir);
-        if data_ready {
-            match migrate_legacy_data(legacy_data_dir, &data_dir) {
-                Ok(_) => {
-                    let default_download_dir = portable_download_dir(install_dir);
-                    if let Err(e) = fs::create_dir_all(&default_download_dir) {
+    } else {
+        #[cfg(target_os = "windows")]
+        if let Some(install_dir) = install_dir {
+            let data_dir = portable_data_dir(install_dir);
+            let data_ready = fs::create_dir_all(&data_dir).is_ok() && dir_writable(&data_dir);
+            if data_ready {
+                match migrate_legacy_data(legacy_data_dir, &data_dir) {
+                    Ok(_) => {
+                        let default_download_dir = portable_download_dir(install_dir);
+                        if let Err(e) = fs::create_dir_all(&default_download_dir) {
+                            log::warn!(
+                                "storage: create default download dir {} failed: {e}",
+                                default_download_dir.display()
+                            );
+                        }
+                        standard = Some(StoragePaths {
+                            data_dir,
+                            default_download_dir,
+                            portable: true,
+                        });
+                    }
+                    Err(e) => {
                         log::warn!(
-                            "storage: create default download dir {} failed: {e}",
-                            default_download_dir.display()
+                            "storage: portable migration failed ({e}); falling back to system data dir"
                         );
                     }
-                    return Ok(StoragePaths {
-                        data_dir,
-                        default_download_dir,
-                        portable: true,
-                    });
                 }
-                Err(e) => {
-                    log::warn!(
-                        "storage: portable migration failed ({e}); falling back to system data dir"
-                    );
-                }
+            } else {
+                log::warn!(
+                    "storage: install dir {} is not writable; falling back to system data dir",
+                    install_dir.display()
+                );
             }
-        } else {
-            log::warn!(
-                "storage: install dir {} is not writable; falling back to system data dir",
-                install_dir.display()
-            );
+        }
+
+        if standard.is_none() {
+            fs::create_dir_all(legacy_data_dir)
+                .map_err(|e| format!("create system data dir failed: {e}"))?;
+            let default_download_dir = system_download_dir
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| legacy_data_dir.join("downloads"));
+            let _ = fs::create_dir_all(&default_download_dir);
+            standard = Some(StoragePaths {
+                data_dir: legacy_data_dir.to_path_buf(),
+                default_download_dir,
+                portable: false,
+            });
         }
     }
+    let standard = standard.ok_or("failed to resolve standard storage paths")?;
 
-    fs::create_dir_all(legacy_data_dir)
-        .map_err(|e| format!("create system data dir failed: {e}"))?;
-    let default_download_dir = system_download_dir
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| legacy_data_dir.join("downloads"));
-    let _ = fs::create_dir_all(&default_download_dir);
-    Ok(StoragePaths {
-        data_dir: legacy_data_dir.to_path_buf(),
-        default_download_dir,
-        portable: false,
-    })
+    if let Some(custom) = custom_data_dir {
+        let valid = custom.is_absolute()
+            && !custom.components().any(|component| {
+                matches!(
+                    component,
+                    std::path::Component::ParentDir | std::path::Component::CurDir
+                )
+            });
+        if !valid {
+            log::warn!(
+                "storage: ignore invalid custom data dir {}",
+                custom.display()
+            );
+            return Ok(standard);
+        }
+        if fs::create_dir_all(custom).is_err() || !dir_writable(custom) {
+            log::warn!(
+                "storage: custom data dir {} is not writable; using standard data dir",
+                custom.display()
+            );
+            return Ok(standard);
+        }
+        let source = if standard.portable || debug {
+            standard.data_dir.as_path()
+        } else {
+            legacy_data_dir
+        };
+        if let Err(e) = migrate_legacy_data(source, custom) {
+            log::warn!(
+                "storage: custom data migration failed ({e}); using standard data dir"
+            );
+            return Ok(standard);
+        }
+        return Ok(StoragePaths {
+            data_dir: custom.to_path_buf(),
+            default_download_dir: standard.default_download_dir,
+            portable: false,
+        });
+    }
+    Ok(standard)
 }
 
 fn main() {
@@ -177,12 +223,15 @@ fn main() {
                 .ok()
                 .and_then(|path| path.parent().map(Path::to_path_buf));
             let legacy_data_dir = app.path().app_data_dir()?;
+            let config_dir = app.path().app_config_dir()?;
             let system_download_dir = app.path().download_dir().ok();
+            let custom_data_dir = storage::load_custom_data_dir(&config_dir);
             let storage = resolve_storage(
                 cfg!(debug_assertions),
                 install_dir.as_deref(),
                 &legacy_data_dir,
                 system_download_dir.as_deref(),
+                custom_data_dir.as_deref(),
             )?;
             let db_path = storage.data_dir.join("termix.db");
             let db = db::Db::open(db_path.to_str().ok_or("invalid db path")?)?;
@@ -214,6 +263,7 @@ fn main() {
             commands::group_create,
             commands::group_delete,
             commands::session_connect,
+            commands::session_connect_terminal,
             commands::session_disconnect,
             commands::auth_respond,
             commands::auth_cancel,
@@ -222,6 +272,7 @@ fn main() {
             commands::terminal_write,
             commands::terminal_resize,
             commands::terminal_destroy,
+            commands::clipboard_read_text,
             commands::history_list,
             commands::history_add,
             commands::history_clear,
@@ -253,11 +304,14 @@ fn main() {
             commands::local_open_path,
             commands::local_reveal_path,
             commands::app_paths,
+            commands::pick_directory,
+            commands::data_dir_set,
             commands::download_dir_set,
             commands::snippet_list,
             commands::snippet_create,
             commands::snippet_update,
             commands::snippet_delete,
+            commands::snippet_delete_many,
             commands::forward_list,
             commands::forward_create,
             commands::forward_update,

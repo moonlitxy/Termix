@@ -41,6 +41,8 @@ const CATEGORIES: Category[] = [
   { id: "update", labelKey: "st.cat.updates", icon: "download", desc: "版本检查、镜像加速与网络代理设置" },
 ];
 
+const PENDING_DATA_DIR_KEY = "termix.pendingDataDir";
+
 export function SettingsView() {
   const t = useT();
   const tab = useApp((s) => s.settingsTab);
@@ -59,6 +61,14 @@ export function SettingsView() {
   const [appPaths, setAppPaths] = useState<AppPaths | null>(null);
   const [downloadDraft, setDownloadDraft] = useState("");
   const [savingDownloadDir, setSavingDownloadDir] = useState(false);
+  const [pendingDataDir, setPendingDataDir] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(PENDING_DATA_DIR_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [savingDataDir, setSavingDataDir] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -69,6 +79,17 @@ export function SettingsView() {
         setAppPaths(paths);
         setDownloadDraft(paths.downloadDir);
         useApp.getState().setAppPaths(paths);
+        try {
+          const pending = localStorage.getItem(PENDING_DATA_DIR_KEY);
+          if (pending === paths.dataDir) {
+            localStorage.removeItem(PENDING_DATA_DIR_KEY);
+            setPendingDataDir(null);
+          } else if (pending) {
+            setPendingDataDir(pending);
+          }
+        } catch {
+          /* ignore */
+        }
       })
       .catch(() => {
         /* browser mode */
@@ -92,6 +113,54 @@ export function SettingsView() {
       toast.error(t("st.downloadDirFailed", { e: String(e) }));
     } finally {
       setSavingDownloadDir(false);
+    }
+  };
+
+  const chooseDownloadDir = async () => {
+    try {
+      const picked = await ipc.pickDirectory(
+        downloadDraft || appPaths?.downloadDir
+      );
+      if (!picked) return;
+      setDownloadDraft(picked);
+      await saveDownloadDir(picked);
+    } catch (e) {
+      toast.error(t("st.chooseDirFailed", { e: String(e) }));
+    }
+  };
+
+  const chooseDataDir = async () => {
+    if (!appPaths || savingDataDir) return;
+    try {
+      const picked = await ipc.pickDirectory(pendingDataDir ?? appPaths.dataDir);
+      if (!picked) return;
+      const confirmed = await confirmDialog({
+        title: t("st.dataDirChangeTitle"),
+        message: t("st.dataDirChangeMsg", { path: picked }),
+        confirmText: t("st.dataDirChangeConfirm"),
+      });
+      if (!confirmed) return;
+      setSavingDataDir(true);
+      const result = await ipc.dataDirSet(picked);
+      setPendingDataDir(result.restartRequired ? result.dataDir : null);
+      try {
+        if (result.restartRequired) {
+          localStorage.setItem(PENDING_DATA_DIR_KEY, result.dataDir);
+        } else {
+          localStorage.removeItem(PENDING_DATA_DIR_KEY);
+        }
+      } catch {
+        /* ignore */
+      }
+      toast.success(
+        result.restartRequired
+          ? t("st.dataDirChangedRestart")
+          : t("st.dataDirUnchanged")
+      );
+    } catch (e) {
+      toast.error(t("st.dataDirChangeFailed", { e: String(e) }));
+    } finally {
+      setSavingDataDir(false);
     }
   };
 
@@ -282,6 +351,8 @@ export function SettingsView() {
 
   const currentCat = CATEGORIES.find((c) => c.id === tab) ?? CATEGORIES[0];
 
+  const shownDataDir = pendingDataDir ?? appPaths?.dataDir ?? "-";
+
   return (
     <div className="st-view st-view--split">
       <div className="st-nav">
@@ -402,17 +473,21 @@ export function SettingsView() {
           <div className="st-hint">{t("st.languageHint")}</div>
           <div className="st-row">
             <label htmlFor="st-command-input-default">{t("st.commandInputDefault")}</label>
-            <div className="ds-check">
+            <label className="ds-switch" title={t("st.commandInputDefault")}>
               <input
                 id="st-command-input-default"
                 type="checkbox"
+                role="switch"
                 checked={settings.commandInputDefaultOpen}
-                onChange={(e) =>
-                  set({ commandInputDefaultOpen: e.target.checked })
-                }
+                aria-label={t("st.commandInputDefault")}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  set({ commandInputDefaultOpen: enabled });
+                  useApp.getState().setCommandInputOpen(enabled);
+                }}
               />
-              <span className="ds-check__box" />
-            </div>
+              <span className="ds-switch__slider" />
+            </label>
           </div>
         </div>
 
@@ -425,21 +500,34 @@ export function SettingsView() {
           <div className="st-row st-row--col">
             <label>{t("st.dataDir")}</label>
             <div className="st-path-row">
-              <span className="st-path-value" title={appPaths?.dataDir}>
-                {appPaths?.dataDir ?? "-"}
+              <span className="st-path-value" title={shownDataDir}>
+                {shownDataDir}
               </span>
               <button
                 className="ds-btn ds-btn--secondary ds-btn--sm"
                 type="button"
                 disabled={!appPaths}
+                onClick={() => void chooseDataDir()}
+              >
+                {savingDataDir ? t("st.saving") : t("st.chooseDir")}
+              </button>
+              <button
+                className="ds-btn ds-btn--secondary ds-btn--sm"
+                type="button"
+                disabled={!appPaths}
                 onClick={() => {
-                  if (appPaths) void ipc.localOpenPath(appPaths.dataDir);
+                  if (shownDataDir !== "-") void ipc.localOpenPath(shownDataDir);
                 }}
               >
                 {t("st.openDir")}
               </button>
             </div>
             <div className="st-hint">{t("st.dataDirHint")}</div>
+            {pendingDataDir && (
+              <div className="st-hint st-hint--success">
+                {t("st.dataDirPending")}
+              </div>
+            )}
             {isWindowsPlatform() && appPaths && !appPaths.portable && (
               <div className="st-hint st-hint--error">{t("st.portableFallback")}</div>
             )}
@@ -465,6 +553,14 @@ export function SettingsView() {
                   }
                 }}
               />
+              <button
+                className="ds-btn ds-btn--secondary ds-btn--sm"
+                type="button"
+                disabled={!appPaths}
+                onClick={() => void chooseDownloadDir()}
+              >
+                {t("st.chooseDir")}
+              </button>
               <button
                 className="ds-btn ds-btn--secondary ds-btn--sm"
                 type="button"

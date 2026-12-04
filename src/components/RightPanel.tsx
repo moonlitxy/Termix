@@ -191,7 +191,6 @@ export function RightPanel({ transfersOnly = false }: { transfersOnly?: boolean 
   // ---- 指标数据统一来自共享监控数据源（与「监控」模块同一份，单一轮询） ----
   const metrics = useMonitor((s) => s.metrics);
   const netSpeed = useMonitor((s) => s.netSpeed);
-  const cpuMeta = useMonitor((s) => s.cpuMeta);
   const cpuHist = useMonitor((s) => s.cpuHist);
   const lastSampleAt = useMonitor((s) => s.lastSampleAt);
   const uptimeBase = useMonitor((s) => s.uptimeBase);
@@ -311,11 +310,6 @@ export function RightPanel({ transfersOnly = false }: { transfersOnly?: boolean 
               />
             </svg>
           )}
-          <div className="res-card__detail">
-            {cpuMeta
-              ? `${cpuMeta.cores ? tr("stats.cores", { n: cpuMeta.cores }) : "-"}${cpuMeta.freq ? " · " + cpuMeta.freq : ""}`
-              : "--"}
-          </div>
         </div>
         <div className="ds-card">
           <div className="res-card__head">

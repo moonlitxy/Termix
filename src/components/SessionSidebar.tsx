@@ -20,6 +20,11 @@ interface GroupCtxMenu {
   group: Group;
 }
 
+interface SidebarCtxMenu {
+  x: number;
+  y: number;
+}
+
 export function SessionSidebar() {
   const t = useT();
   const sessions = useApp(selectFilteredSessions);
@@ -35,6 +40,7 @@ export function SessionSidebar() {
   const [groupsOpen, setGroupsOpen] = useState<Record<string, boolean>>({});
   const [ctx, setCtx] = useState<CtxMenu | null>(null);
   const [groupCtx, setGroupCtx] = useState<GroupCtxMenu | null>(null);
+  const [sidebarCtx, setSidebarCtx] = useState<SidebarCtxMenu | null>(null);
   const [addingGroup, setAddingGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
   const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null);
@@ -67,10 +73,13 @@ export function SessionSidebar() {
   }, [importMenu]);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuReturnRef = useRef<HTMLElement | null>(null);
-  const menuPosition = useClampedMenuPosition(ctx ?? groupCtx, menuRef);
+  const menuFocusRef = useRef(false);
+  const menuPosition = useClampedMenuPosition(
+    ctx ?? groupCtx ?? sidebarCtx,
+    menuRef
+  );
   const draggingSession = sessions.find((s) => s.id === draggingSessionId);
   const searching = searchKeyword.trim().length > 0;
-  const ungroupedId = "__ungrouped__";
   const ungroupedSessions = sessions.filter((s) => !s.groupId);
   const recentSessions = sessions
     .filter((s) => s.lastConnectedAt)
@@ -159,6 +168,7 @@ export function SessionSidebar() {
     session: Session,
     position: { x: number; y: number }
   ) => {
+    menuFocusRef.current = true;
     menuReturnRef.current = document.activeElement as HTMLElement | null;
     setSelectedId(session.id);
     setCtx({ ...position, session });
@@ -228,6 +238,7 @@ export function SessionSidebar() {
   const handleGroupDragOver = (e: React.DragEvent, group: Group) => {
     if (!draggingSessionId) return;
     e.preventDefault();
+    e.stopPropagation();
     e.dataTransfer.dropEffect = "move";
     setDragOverUngrouped(false);
     if (dragOverGroupId !== group.id) setDragOverGroupId(group.id);
@@ -237,6 +248,7 @@ export function SessionSidebar() {
     const next = e.relatedTarget as Node | null;
     if (next && e.currentTarget.contains(next)) return;
     setDragOverGroupId((current) => (current === group.id ? null : current));
+    e.stopPropagation();
   };
 
   const handleGroupDrop = async (e: React.DragEvent, group: Group) => {
@@ -252,6 +264,7 @@ export function SessionSidebar() {
   const handleUngroupedDragOver = (e: React.DragEvent) => {
     if (!draggingSessionId) return;
     e.preventDefault();
+    e.stopPropagation();
     e.dataTransfer.dropEffect = "move";
     setDragOverGroupId(null);
     setDragOverUngrouped(true);
@@ -261,11 +274,13 @@ export function SessionSidebar() {
     const next = e.relatedTarget as Node | null;
     if (next && e.currentTarget.contains(next)) return;
     setDragOverUngrouped(false);
+    e.stopPropagation();
   };
 
   const handleUngroupedDrop = async (e: React.DragEvent) => {
     if (!draggingSessionId) return;
     e.preventDefault();
+    e.stopPropagation();
     const sessionId =
       e.dataTransfer.getData("text/plain") || draggingSessionId;
     endSessionDrag();
@@ -273,8 +288,9 @@ export function SessionSidebar() {
   };
 
   useEffect(() => {
-    if (!ctx && !groupCtx) return;
+    if (!ctx && !groupCtx && !sidebarCtx) return;
     const frame = window.requestAnimationFrame(() => {
+      if (!menuFocusRef.current) return;
       menuRef.current
         ?.querySelector<HTMLElement>("button:not([disabled])")
         ?.focus();
@@ -283,12 +299,14 @@ export function SessionSidebar() {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setCtx(null);
         setGroupCtx(null);
+        setSidebarCtx(null);
       }
     };
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setCtx(null);
         setGroupCtx(null);
+        setSidebarCtx(null);
       }
     };
     document.addEventListener("mousedown", onDocClick);
@@ -300,7 +318,7 @@ export function SessionSidebar() {
       menuReturnRef.current?.focus();
       menuReturnRef.current = null;
     };
-  }, [ctx, groupCtx]);
+  }, [ctx, groupCtx, sidebarCtx]);
 
   const sessionState = (sessionId: string) => {
     const matches = tabs.filter((t) => t.sessionId === sessionId);
@@ -349,8 +367,6 @@ export function SessionSidebar() {
 
   // 分组默认折叠；搜索时临时展开，避免结果藏在折叠组里
   const isGroupOpen = (id: string) => searching || groupsOpen[id] === true;
-  const ungroupedOpen = isGroupOpen(ungroupedId);
-
   const renderSessionRow = (s: Session, child = false) => {
     const state = sessionState(s.id);
     return (
@@ -463,6 +479,19 @@ export function SessionSidebar() {
         />
       </div>
       <div className="session-sidebar__body">
+        <div
+          className="session-sidebar__empty-area"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            menuFocusRef.current = false;
+            setCtx(null);
+            setGroupCtx(null);
+            setSidebarCtx({ x: e.clientX, y: e.clientY });
+          }}
+          onDragOver={handleUngroupedDragOver}
+          onDragLeave={handleUngroupedDragLeave}
+          onDrop={(e) => void handleUngroupedDrop(e)}
+        >
         <div className="session-sidebar__section-title">{t("session.recent")}</div>
         {sessions.length === 0 ? (
           <div className="session-sidebar__empty">{t("session.empty")}</div>
@@ -548,6 +577,7 @@ export function SessionSidebar() {
                     onContextMenu={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
+                      menuFocusRef.current = false;
                       setGroupCtx({ x: e.clientX, y: e.clientY, group: g });
                     }}
                   >
@@ -575,34 +605,7 @@ export function SessionSidebar() {
                 </div>
               );
             })}
-            {ungroupedSessions.length > 0 && (
-              <div>
-                <div
-                  className="group-row"
-                  onClick={() =>
-                    setGroupsOpen((m) => ({ ...m, [ungroupedId]: !ungroupedOpen }))
-                  }
-                  role="button"
-                  tabIndex={0}
-                  aria-expanded={ungroupedOpen}
-                  onKeyDown={(e) => {
-                    if (e.key !== "Enter" && e.key !== " ") return;
-                    e.preventDefault();
-                    setGroupsOpen((m) => ({ ...m, [ungroupedId]: !ungroupedOpen }));
-                  }}
-                >
-                  <span className="session-row__chevron">
-                    <Icon name={ungroupedOpen ? "chevron-down" : "chevron-right"} size={12} />
-                  </span>
-                  <span style={{ color: "var(--text-tertiary)", display: "inline-flex" }}>
-                    <Icon name="folder" size={14} />
-                  </span>
-                  <span className="group-row__name">{t("session.ungrouped")}</span>
-                  <span className="ds-tag ds-tag--count">{ungroupedSessions.length}</span>
-                </div>
-                {ungroupedOpen && ungroupedSessions.map((s) => renderSessionRow(s, true))}
-              </div>
-            )}
+            {ungroupedSessions.map((s) => renderSessionRow(s))}
           </>
         )}
         {draggingSession?.groupId && (
@@ -617,6 +620,7 @@ export function SessionSidebar() {
           >
             <Icon name="folder" size={13} />{t("session.moveUngrouped")}</div>
         )}
+        </div>
       </div>
 
       {importMenu && (
@@ -726,6 +730,18 @@ export function SessionSidebar() {
             }}
           >
             <Icon name="plus" size={12} />{t("session.newGroupConn")}</button>
+          <button
+            type="button"
+            className="ctx-menu__item"
+            title={t("session.newGroup")}
+            onClick={() => {
+              setAddingGroup(true);
+              setNewGroupName("");
+              setGroupCtx(null);
+            }}
+          >
+            <Icon name="folder" size={12} />{t("session.newGroup")}
+          </button>
           <div className="ctx-menu__sep" />
           <button
             type="button"
@@ -737,6 +753,42 @@ export function SessionSidebar() {
             }}
           >
             <Icon name="trash" size={12} />{t("session.deleteGroup")}</button>
+        </div>
+      )}
+
+      {sidebarCtx && (
+        <div
+          className="ctx-menu"
+          ref={menuRef}
+          style={{
+            left: menuPosition?.x ?? sidebarCtx.x,
+            top: menuPosition?.y ?? sidebarCtx.y,
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className="ctx-menu__item"
+            title={t("session.newGroup")}
+            onClick={() => {
+              setAddingGroup(true);
+              setNewGroupName("");
+              setSidebarCtx(null);
+            }}
+          >
+            <Icon name="folder" size={12} />{t("session.newGroup")}
+          </button>
+          <button
+            type="button"
+            className="ctx-menu__item"
+            title={t("session.newConnTitle")}
+            onClick={() => {
+              openNewConnection();
+              setSidebarCtx(null);
+            }}
+          >
+            <Icon name="plus" size={12} />{t("session.newConnTitle")}
+          </button>
         </div>
       )}
     </div>

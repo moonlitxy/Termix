@@ -6,4 +6,5 @@ pub mod models;
 pub mod sftp;
 pub mod ssh;
 pub mod sshconfig;
+pub mod storage;
 pub mod updater;

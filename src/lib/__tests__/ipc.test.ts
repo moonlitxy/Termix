@@ -38,6 +38,7 @@ describe("ipc command wrappers", () => {
       ["groupCreate", [{ name: "g" }]],
       ["groupDelete", ["id"]],
       ["sessionConnect", ["id"]],
+      ["sessionConnectTerminal", ["id", "tab", 80, 24]],
       ["sessionDisconnect", ["conn"]],
       ["hostKeyAccept", ["host", 22, "SHA256:x"]],
       ["terminalCreate", ["conn", "tab", 80, 24]],

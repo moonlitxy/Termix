@@ -3,6 +3,11 @@ export interface TerminalCommandTracker {
   feed(data: string, fallback: () => string | null): string[];
 }
 
+/** 粘贴内容自带换行时，shell 会立刻执行，此时才允许立即同步 cwd。 */
+export function pastedTextExecutes(text: string): boolean {
+  return /[\r\n]/.test(text);
+}
+
 /**
  * 跟踪终端当前输入行。Tab 补全、历史上下键等会改写行内容，
  * 此时清空键盘跟踪，回车时由 fallback 从终端缓冲提取完整命令。

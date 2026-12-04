@@ -19,7 +19,9 @@
         "height": 800,
         "minWidth": 1024,
         "minHeight": 600,
+        "maximized": true,
         "resizable": true,
+        "dragDropEnabled": false,
         "fullscreen": false
       }
     ],

@@ -5,6 +5,7 @@ import {
   isAppShortcut,
   isZoomShortcut,
   pasteShortcutKey,
+  shortcutDisplayLabel,
   zoomShortcutLabel,
   type ShortcutEvent,
 } from "../shortcuts";
@@ -44,6 +45,8 @@ describe("平台化快捷键", () => {
     expect(appShortcutKey("T")).toBe("⌘T");
     expect(copyShortcutKey()).toBe("⌘C");
     expect(pasteShortcutKey()).toBe("⌘V");
+    expect(shortcutDisplayLabel("⌘C")).toBe("⌘ C");
+    expect(shortcutDisplayLabel("⌘F")).toBe("⌘ F");
     expect(zoomShortcutLabel()).toBe("⌘ + / -");
     expect(isAppShortcut(key({ key: "t", metaKey: true }), "t")).toBe(true);
     expect(isAppShortcut(key({ key: "d", ctrlKey: true }), "d")).toBe(false);
@@ -56,6 +59,8 @@ describe("平台化快捷键", () => {
     expect(appShortcutKey("T")).toBe("Ctrl+Shift+T");
     expect(copyShortcutKey()).toBe("Ctrl+C");
     expect(pasteShortcutKey()).toBe("Ctrl+V");
+    expect(shortcutDisplayLabel("Ctrl+C")).toBe("Ctrl + C");
+    expect(shortcutDisplayLabel("Ctrl+Shift+F")).toBe("Ctrl + Shift + F");
     expect(zoomShortcutLabel()).toBe("Ctrl + / -");
     expect(isAppShortcut(key({ key: "T", ctrlKey: true, shiftKey: true }), "t")).toBe(true);
     expect(isAppShortcut(key({ key: "d", ctrlKey: true }), "d")).toBe(false);

@@ -23,7 +23,7 @@ export function getVirtualRange(
     total - 1,
     Math.floor(safeScrollTop / rowHeight)
   );
-  const visibleCount = Math.max(1, Math.ceil(viewportHeight / rowHeight));
+  const visibleCount = Math.ceil(Math.max(1, viewportHeight) / rowHeight);
   const start = Math.max(0, visibleStart - overscan);
   const end = Math.min(total, visibleStart + visibleCount + overscan);
 

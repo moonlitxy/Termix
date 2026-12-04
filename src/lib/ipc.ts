@@ -4,6 +4,7 @@ import type {
   AppPaths,
   BackupFile,
   CommandHistory,
+  DataDirChange,
   ForwardRule,
   ForwardRuleInput,
   Group,
@@ -21,6 +22,7 @@ import type {
   SysInfo,
   TransferProgressEvent,
   TransferTask,
+  TerminalSession,
   UpdateInfo,
   UpdateProgressEvent,
 } from "../types";
@@ -28,6 +30,10 @@ import type {
 export const ipc = {
   // app storage paths
   appPaths: () => invoke<AppPaths>("app_paths"),
+  pickDirectory: (initial?: string) =>
+    invoke<string | null>("pick_directory", { initial: initial ?? null }),
+  dataDirSet: (path: string) =>
+    invoke<DataDirChange>("data_dir_set", { path }),
   downloadDirSet: (path: string | null) =>
     invoke<AppPaths>("download_dir_set", { path }),
 
@@ -59,6 +65,8 @@ export const ipc = {
   sessionConnect: (id: string) => invoke<string>("session_connect", { id }),
   sessionDisconnect: (connectionId: string) =>
     invoke<void>("session_disconnect", { connectionId }),
+  sessionConnectTerminal: (id: string, tabId: string, cols: number, rows: number) =>
+    invoke<TerminalSession>("session_connect_terminal", { id, tabId, cols, rows }),
   // 主机密钥（TOFU）：信任并保存指纹
   hostKeyAccept: (host: string, port: number, fingerprint: string) =>
     invoke<void>("host_key_accept", { host, port, fingerprint }),
@@ -72,6 +80,8 @@ export const ipc = {
     invoke<void>("terminal_resize", { connectionId, shellId, cols, rows }),
   terminalDestroy: (connectionId: string, shellId: string) =>
     invoke<void>("terminal_destroy", { connectionId, shellId }),
+  clipboardReadText: () =>
+    invoke<string>("clipboard_read_text"),
 
   // history
   historyList: (sessionId: string, limit = 50) =>
@@ -152,6 +162,8 @@ export const ipc = {
   snippetUpdate: (id: string, input: SnippetInput) =>
     invoke<void>("snippet_update", { id, input }),
   snippetDelete: (id: string) => invoke<void>("snippet_delete", { id }),
+  snippetDeleteMany: (ids: string[]) =>
+    invoke<void>("snippet_delete_many", { ids }),
 
   // ---- v0.3: 端口转发 ----
   forwardList: () => invoke<ForwardRule[]>("forward_list"),

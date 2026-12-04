@@ -611,6 +611,8 @@ a {
   flex-shrink: 0;
   position: relative;
   z-index: 20;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .titlebar--windows {
@@ -1052,6 +1054,8 @@ a {
 .titlebar__avatar-name-input {
   width: 100%;
   min-width: 0;
+  user-select: text;
+  -webkit-user-select: text;
   padding: 1px 5px;
   border: 1px solid var(--border-brand);
   border-radius: var(--radius-4);
@@ -1312,6 +1316,12 @@ a {
   flex: 1;
   overflow-y: auto;
   padding: 4px 10px 10px 0;
+}
+
+.session-sidebar__empty-area {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
 }
 
 .session-sidebar__section-title {
@@ -2013,7 +2023,8 @@ a {
 .ctx-menu.sftp-new-menu {
   position: absolute;
   top: calc(100% + 4px);
-  left: 0;
+  right: 0;
+  left: auto;
   z-index: 210;
   min-width: 150px;
 }
@@ -2043,6 +2054,7 @@ a {
   /* 六列在窄面板下可能超出容器宽度：允许横向滚动，
      保证修改时间/权限等固定最小宽度的列完整显示、不被截断遮挡 */
   overflow: auto;
+  overscroll-behavior: contain;
   /* 左右无外边距，使表头（文件名/大小…）紧贴列表容器两侧 */
   padding: 0 0 6px;
 }
@@ -3076,7 +3088,7 @@ button.sftp-head__cell {
 
 .terminal-view__ctx-menu {
   position: absolute;
-  width: 190px;
+  width: 210px;
   padding: 4px;
   background: var(--bg-base-tertiary);
   border: 1px solid var(--border-neutral-l2);
@@ -3088,14 +3100,15 @@ button.sftp-head__cell {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 28px;
   width: 100%;
-  padding: 6px 10px;
+  padding: 8px 10px;
   border: none;
   border-radius: 5px;
   background: transparent;
   color: var(--text-default);
   font-size: var(--body-sm-font-size);
+  line-height: 20px;
   text-align: left;
   cursor: pointer;
 }
@@ -4703,6 +4716,10 @@ button.sftp-head__cell {
   transform: translateX(16px);
 }
 
+.ds-switch input:focus-visible + .ds-switch__slider {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
 .fw-toolbar {
   height: 46px;
   padding: 0 28px;
@@ -4872,6 +4889,73 @@ button.sftp-head__cell {
   color: var(--status-warning-default);
 }
 
+.sn-toolbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sn-group {
+  padding-top: 14px;
+}
+
+.sn-group:first-child {
+  padding-top: 4px;
+}
+
+.sn-group__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-neutral-l1);
+}
+
+.sn-group__title {
+  font-size: var(--body-sm-font-size);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.sn-group__count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  background: var(--bg-overlay-l2);
+  color: var(--text-tertiary);
+  font-family: var(--font-family-mono);
+  font-size: 10px;
+}
+
+.sn-group__items {
+  display: flex;
+  flex-direction: column;
+}
+
+.sn-item.is-selected {
+  background: var(--bg-overlay-l1);
+}
+
+.sn-item__lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sn-select {
+  flex-shrink: 0;
+}
+
+.sn-select-placeholder {
+  flex-shrink: 0;
+  width: 16px;
+}
+
 .sn-item__head {
   display: flex;
   align-items: center;
@@ -4902,6 +4986,32 @@ button.sftp-head__cell {
   color: var(--code-text);
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+.sn-item__groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.sn-group-tag {
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background: var(--bg-overlay-l2);
+  color: var(--text-tertiary);
+  font-size: var(--body-xs-font-size);
+}
+
+.sn-group-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 2px 0;
+}
+
+.sn-group-choice {
+  min-width: 120px;
 }
 
 .sn-form-cmd {
@@ -5261,6 +5371,11 @@ button.sftp-head__cell {
 .st-hint--error {
   margin-top: 0;
   color: var(--status-error-default);
+}
+
+.st-hint--success {
+  margin-top: 0;
+  color: var(--status-success-default);
 }
 
 /* 数据备份列表 */
