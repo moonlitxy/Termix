@@ -28,7 +28,6 @@ import { applyAppearance, loadSettings, saveSettings } from "../lib/settings";
 
 export function TitleBar() {
   const t = useT();
-  const activity = useApp((s) => s.activity);
   const setActivity = useApp((s) => s.setActivity);
   const openPalette = useApp((s) => s.openPalette);
   const checking = useUpdate((s) => s.checking);
@@ -173,17 +172,6 @@ export function TitleBar() {
         </button>
       </div>
       <div className="titlebar__right">
-        <button
-          className={
-            "ds-btn ds-btn--tertiary ds-btn--icon" +
-            (activity === "settings" ? " is-active" : "")
-          }
-          type="button"
-          title={t("titlebar.settings")}
-          onClick={() => setActivity("settings")}
-        >
-          <Icon name="settings" size={16} />
-        </button>
         <div className="titlebar__avatar-wrap">
           <button
             className={
@@ -356,6 +344,17 @@ export function TitleBar() {
 
                 <div className="ctx-menu__sep" />
 
+                <button
+                  type="button"
+                  className="ctx-menu__item"
+                  onClick={() => {
+                    setAvatarOpen(false);
+                    setActivity("settings");
+                  }}
+                >
+                  <Icon name="settings" size={12} />
+                  <span>{t("titlebar.settings")}</span>
+                </button>
                 <button
                   type="button"
                   className="ctx-menu__item"

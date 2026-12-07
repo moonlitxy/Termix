@@ -38,7 +38,7 @@ import {
 } from "./lib/terminalRegistry";
 import { appShortcutKey, isAppShortcut, isZoomShortcut } from "./lib/shortcuts";
 import { useUpdate } from "./store/update";
-import { toast } from "./store/feedback";
+import { confirmDialog, toast } from "./store/feedback";
 import { selectWorkspaceTargetTab } from "./lib/workspaceTarget";
 import {
   applyAppearance,
@@ -123,6 +123,7 @@ export default function App() {
   const sftpCollapsed = useApp((s) => s.sftpCollapsed);
   const sftpContext = useApp((s) => s.sftpContext);
   const stackRef = useRef<HTMLDivElement>(null);
+  const closePromptRef = useRef(false);
   const dragStateRef = useRef<{ startY: number; startRatio: number } | null>(null);
   const [panelResizing, setPanelResizing] = useState(false);
   const [sftpRatio, setSftpRatio] = useState(() =>
@@ -363,6 +364,53 @@ export default function App() {
     return () => {
       window.clearTimeout(t);
       unlistens.forEach((u) => u());
+    };
+  }, []);
+
+  // 关闭窗口 / 从程序坞或任务栏退出前，统一走二次确认，避免误触中断正在执行的任务。
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    (async () => {
+      try {
+        unlisten = await ipc.onAppCloseRequested(async () => {
+          if (disposed || closePromptRef.current) return;
+          closePromptRef.current = true;
+          try {
+            const state = useApp.getState();
+            const activeSessions = state.tabs.filter(
+              (tab) => tab.status === "connected" || tab.status === "connecting"
+            ).length;
+            const activeTransfers = state.transfers.filter(
+              (task) => task.status === "running" || task.status === "paused"
+            ).length;
+            const confirmed = await confirmDialog({
+              title: translate("app.closeConfirmTitle"),
+              message:
+                activeSessions || activeTransfers
+                  ? translate("app.closeConfirmActive", {
+                      s: activeSessions,
+                      f: activeTransfers,
+                    })
+                  : translate("app.closeConfirmMsg"),
+              confirmText: translate("app.closeConfirmAction"),
+              cancelText: translate("common.cancel"),
+              danger: true,
+            });
+            if (confirmed) await ipc.confirmExit();
+          } catch (e) {
+            toast.error(String(e));
+          } finally {
+            closePromptRef.current = false;
+          }
+        });
+      } catch {
+        /* browser mode */
+      }
+    })();
+    return () => {
+      disposed = true;
+      unlisten?.();
     };
   }, []);
 

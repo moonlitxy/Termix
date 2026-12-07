@@ -2,8 +2,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use termix::{commands, db, storage, updater};
 
 struct StoragePaths {
@@ -217,7 +218,7 @@ fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .format_timestamp_millis()
         .init();
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(|app| {
             let install_dir = std::env::current_exe()
                 .ok()
@@ -261,6 +262,7 @@ fn main() {
             commands::backup_now,
             commands::group_list,
             commands::group_create,
+            commands::group_update,
             commands::group_delete,
             commands::session_connect,
             commands::session_connect_terminal,
@@ -331,9 +333,36 @@ fn main() {
             updater::download_update,
             updater::install_update,
             updater::open_external,
+            commands::confirm_exit,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if commands::EXIT_CONFIRMED.load(Ordering::SeqCst) {
+                    return;
+                }
+                api.prevent_close();
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+                let _ = window.emit("app-close-requested", ());
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            if code.is_some() || commands::EXIT_CONFIRMED.load(Ordering::SeqCst) {
+                return;
+            }
+            api.prevent_exit();
+            if let Some(window) = app_handle.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            let _ = app_handle.emit("app-close-requested", ());
+        }
+    });
 }
 
 #[cfg(test)]

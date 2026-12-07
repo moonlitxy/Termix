@@ -59,7 +59,14 @@ export const ipc = {
   // groups
   groupList: () => invoke<Group[]>("group_list"),
   groupCreate: (input: GroupInput) => invoke<string>("group_create", { input }),
+  groupUpdate: (id: string, input: GroupInput) =>
+    invoke<void>("group_update", { id, input }),
   groupDelete: (id: string) => invoke<void>("group_delete", { id }),
+
+  // app lifecycle
+  confirmExit: () => invoke<void>("confirm_exit"),
+  onAppCloseRequested: (cb: () => void) =>
+    listen("app-close-requested", () => cb()),
 
   // connection
   sessionConnect: (id: string) => invoke<string>("session_connect", { id }),

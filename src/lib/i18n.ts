@@ -541,6 +541,11 @@ const zhSession: Dict = {
   "session.copyConn": "复制连接信息",
   "session.moveTo": "移动到",
   "session.renameGroup": "重命名分组",
+  "session.renameGroupTitle": "重命名该分组",
+  "session.renameGroupMsg": "请输入新的分组名称。",
+  "session.groupNameEmpty": "分组名称不能为空",
+  "session.groupRenamed": "分组已重命名为「{n}」",
+  "session.renameGroupFailed": "重命名分组失败：{e}",
   "session.deleteGroup": "删除分组",
   "session.noMatch": "无匹配会话",
 };
@@ -607,6 +612,11 @@ const enSession: Dict = {
   "session.copyConn": "Copy connection info",
   "session.moveTo": "Move to",
   "session.renameGroup": "Rename group",
+  "session.renameGroupTitle": "Rename this group",
+  "session.renameGroupMsg": "Enter a new name for the group.",
+  "session.groupNameEmpty": "Group name cannot be empty",
+  "session.groupRenamed": "Group renamed to “{n}”",
+  "session.renameGroupFailed": "Failed to rename group: {e}",
   "session.deleteGroup": "Delete group",
   "session.noMatch": "No matching sessions",
 };
@@ -1411,6 +1421,10 @@ const zhMisc: Dict = {
   "app.resizePanel": "调整文件面板高度",
   "app.plugins": "插件",
   "app.comingSoon": "该功能即将上线",
+  "app.closeConfirmTitle": "退出 Termix",
+  "app.closeConfirmMsg": "关闭 Termix 会中断所有 SSH 会话和正在执行的任务。确定要退出吗？",
+  "app.closeConfirmActive": "当前有 {s} 个 SSH 会话、{f} 个未完成的传输任务。退出会中断这些任务，确定要退出吗？",
+  "app.closeConfirmAction": "退出",
 };
 
 const enMisc: Dict = {
@@ -1467,6 +1481,10 @@ const enMisc: Dict = {
   "app.resizePanel": "Resize file panel",
   "app.plugins": "Plugins",
   "app.comingSoon": "Coming soon",
+  "app.closeConfirmTitle": "Quit Termix",
+  "app.closeConfirmMsg": "Quitting Termix will interrupt all SSH sessions and running tasks. Are you sure?",
+  "app.closeConfirmActive": "{s} SSH session(s) and {f} unfinished transfer(s) are active. Quitting will interrupt them. Are you sure?",
+  "app.closeConfirmAction": "Quit",
 };
 
 Object.assign(zh, zhMisc);

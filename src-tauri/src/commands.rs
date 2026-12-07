@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -17,6 +18,15 @@ use crate::models::{
 use crate::sftp::{SftpItem, SftpService, TransferTask};
 use crate::ssh::{HostKeyStatus, SshManager};
 use crate::storage;
+
+/// 用户已在关闭确认弹窗中确认退出，后续关闭/退出事件不再拦截。
+pub static EXIT_CONFIRMED: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+pub fn confirm_exit(app: AppHandle) {
+    EXIT_CONFIRMED.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
 
 /// 主密码解锁状态（密钥仅在内存中，不落盘）。
 pub struct MasterService {
@@ -949,6 +959,17 @@ pub async fn group_create(
     let id = state.db.create_group(input)?;
     snapshot_sessions(&state);
     Ok(id)
+}
+
+#[tauri::command]
+pub async fn group_update(
+    id: String,
+    input: GroupInput,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.db.update_group(&id, input)?;
+    snapshot_sessions(&state);
+    Ok(())
 }
 
 #[tauri::command]

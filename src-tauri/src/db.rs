@@ -325,6 +325,16 @@ impl Db {
         Ok(id)
     }
 
+    pub fn update_group(&self, id: &str, input: GroupInput) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "UPDATE groups SET name=?, parent_id=? WHERE id=?",
+            params![input.name, input.parent_id, id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn delete_group(&self, id: &str) -> Result<(), String> {
         let c = self.conn.lock().unwrap();
         c.execute("DELETE FROM snippet_groups WHERE group_id=?", params![id])
@@ -922,6 +932,10 @@ mod tests {
         assert_eq!(groups[0].name, "生产");
         assert!(groups[0].parent_id.is_none());
         assert_eq!(groups[0].ord, 0);
+
+        db.update_group(&id, GroupInput { name: "生产环境".into(), parent_id: None })
+            .unwrap();
+        assert_eq!(db.list_groups().unwrap()[0].name, "生产环境");
 
         db.delete_group(&id).unwrap();
         assert!(db.list_groups().unwrap().is_empty());

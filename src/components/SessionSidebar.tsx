@@ -4,7 +4,7 @@ import { useApp, selectFilteredSessions, nextTabId } from "../store/app";
 import { ipc } from "../lib/ipc";
 import { useClampedMenuPosition } from "../lib/contextMenu";
 import { useT } from "../lib/i18n";
-import { confirmDialog, toast } from "../store/feedback";
+import { confirmDialog, promptDialog, toast } from "../store/feedback";
 import { SidebarStats } from "./SidebarStats";
 import type { Group, Session } from "../types";
 
@@ -171,6 +171,8 @@ export function SessionSidebar() {
     menuFocusRef.current = true;
     menuReturnRef.current = document.activeElement as HTMLElement | null;
     setSelectedId(session.id);
+    setGroupCtx(null);
+    setSidebarCtx(null);
     setCtx({ ...position, session });
   };
 
@@ -365,6 +367,31 @@ export function SessionSidebar() {
     }
   };
 
+  const handleRenameGroup = async (g: Group) => {
+    const name = await promptDialog({
+      title: t("session.renameGroup"),
+      message: t("session.renameGroupMsg"),
+      defaultValue: g.name,
+      placeholder: t("session.groupNamePh"),
+      confirmText: t("common.confirm"),
+      cancelText: t("common.cancel"),
+    });
+    if (name === null) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      toast.error(t("session.groupNameEmpty"));
+      return;
+    }
+    if (trimmed === g.name) return;
+    try {
+      await ipc.groupUpdate(g.id, { name: trimmed, parentId: g.parentId });
+      await loadGroups();
+      toast.success(t("session.groupRenamed", { n: trimmed }));
+    } catch (e) {
+      toast.error(t("session.renameGroupFailed", { e: String(e) }));
+    }
+  };
+
   // 分组默认折叠；搜索时临时展开，避免结果藏在折叠组里
   const isGroupOpen = (id: string) => searching || groupsOpen[id] === true;
   const renderSessionRow = (s: Session, child = false) => {
@@ -399,6 +426,7 @@ export function SessionSidebar() {
         onDoubleClick={() => openSession(s)}
         onContextMenu={(e) => {
           e.preventDefault();
+          e.stopPropagation();
           openSessionMenu(s, { x: e.clientX, y: e.clientY });
         }}
       >
@@ -578,6 +606,8 @@ export function SessionSidebar() {
                       e.preventDefault();
                       e.stopPropagation();
                       menuFocusRef.current = false;
+                      setCtx(null);
+                      setSidebarCtx(null);
                       setGroupCtx({ x: e.clientX, y: e.clientY, group: g });
                     }}
                   >
@@ -730,6 +760,16 @@ export function SessionSidebar() {
             }}
           >
             <Icon name="plus" size={12} />{t("session.newGroupConn")}</button>
+          <button
+            type="button"
+            className="ctx-menu__item"
+            title={t("session.renameGroupTitle")}
+            onClick={() => {
+              void handleRenameGroup(groupCtx.group);
+              setGroupCtx(null);
+            }}
+          >
+            <Icon name="edit" size={12} />{t("session.renameGroup")}</button>
           <button
             type="button"
             className="ctx-menu__item"

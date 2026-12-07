@@ -95,3 +95,49 @@ describe("标题栏与窗口边缘菜单回归", () => {
     );
   });
 });
+
+describe("会话侧栏右键与退出确认回归", () => {
+  const sidebar = source("src/components/SessionSidebar.tsx");
+  const app = source("src/App.tsx");
+  const main = source("src-tauri/src/main.rs");
+
+  it("会话行右键阻止冒泡，保留编辑连接菜单", () => {
+    expect(sidebar).toMatch(
+      /onContextMenu=\{\(e\) => \{\s*e\.preventDefault\(\);\s*e\.stopPropagation\(\);\s*openSessionMenu/
+    );
+    expect(sidebar).toContain('t("session.editConn")');
+  });
+
+  it("分组右键支持重命名并调用后端命令", () => {
+    expect(sidebar).toContain("handleRenameGroup");
+    expect(sidebar).toContain("ipc.groupUpdate");
+    expect(sidebar).toContain('t("session.renameGroup")');
+    expect(source("src-tauri/src/commands.rs")).toContain("group_update");
+  });
+
+  it("窗口关闭与程序退出都先发事件等待确认", () => {
+    expect(main).toContain("WindowEvent::CloseRequested");
+    expect(main).toContain("RunEvent::ExitRequested");
+    expect(main).toContain('"app-close-requested"');
+    expect(main).toContain("commands::confirm_exit");
+    expect(app).toContain("ipc.onAppCloseRequested");
+    expect(app).toContain("ipc.confirmExit()");
+  });
+});
+
+describe("设置入口回归", () => {
+  const titlebar = source("src/components/TitleBar.tsx");
+
+  it("设置入口收进头像菜单，不再占用标题栏独立按钮", () => {
+    const avatarMenu = titlebar.indexOf(
+      'className="ctx-menu titlebar__avatar-menu"'
+    );
+    const settingsEntry = titlebar.indexOf('setActivity("settings")');
+    expect(avatarMenu).toBeGreaterThan(-1);
+    expect(settingsEntry).toBeGreaterThan(avatarMenu);
+    expect(titlebar).not.toContain(
+      '(activity === "settings" ? " is-active" : "")'
+    );
+    expect(titlebar).not.toContain('<Icon name="settings" size={16} />');
+  });
+});
