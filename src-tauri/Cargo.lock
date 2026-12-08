@@ -4916,7 +4916,7 @@ dependencies = [
 
 [[package]]
 name = "termix"
-version = "1.0.26"
+version = "1.0.27"
 dependencies = [
  "arboard",
  "encoding_rs",
