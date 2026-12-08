@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use tauri::{Emitter, Manager};
-use termix::{commands, db, storage, updater};
+use termix::{commands, db, dropstage, storage, updater};
 
 struct StoragePaths {
     data_dir: PathBuf,
@@ -245,6 +245,7 @@ fn main() {
             // 键盘交互认证（2FA）需要向前端推送事件，提前注入应用句柄
             app_state.ssh.set_app_handle(app.handle().clone());
             app.manage(app_state);
+            app.manage(dropstage::DropStage::new());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -305,6 +306,13 @@ fn main() {
             commands::local_delete,
             commands::local_open_path,
             commands::local_reveal_path,
+            dropstage::drop_stage_begin,
+            dropstage::drop_stage_ensure_dir,
+            dropstage::drop_stage_file_begin,
+            dropstage::drop_stage_file_write,
+            dropstage::drop_stage_file_finish,
+            dropstage::drop_stage_end,
+            dropstage::drop_stage_cleanup,
             commands::app_paths,
             commands::pick_directory,
             commands::data_dir_set,

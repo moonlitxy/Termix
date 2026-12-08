@@ -163,6 +163,22 @@ export const ipc = {
   localRevealPath: (path: string) =>
     invoke<void>("local_reveal_path", { path }),
 
+  // system file drop staging
+  dropStageBegin: () => invoke<string>("drop_stage_begin"),
+  dropStageEnsureDir: (stageId: string, relativePath: string) =>
+    invoke<void>("drop_stage_ensure_dir", { stageId, relativePath }),
+  dropStageFileBegin: (stageId: string, relativePath: string) =>
+    invoke<string>("drop_stage_file_begin", { stageId, relativePath }),
+  dropStageFileWrite: (fileId: string, chunk: Uint8Array) =>
+    invoke<void>("drop_stage_file_write", chunk, {
+      headers: { "x-termix-drop-file": fileId },
+    }),
+  dropStageFileFinish: (fileId: string) =>
+    invoke<string>("drop_stage_file_finish", { fileId }),
+  dropStageEnd: (stageId: string) => invoke<string>("drop_stage_end", { stageId }),
+  dropStageCleanup: (stageId: string) =>
+    invoke<void>("drop_stage_cleanup", { stageId }),
+
   // ---- v0.3: 命令片段 ----
   snippetList: () => invoke<Snippet[]>("snippet_list"),
   snippetCreate: (input: SnippetInput) => invoke<string>("snippet_create", { input }),

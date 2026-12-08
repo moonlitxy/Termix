@@ -95,6 +95,12 @@ function renderBlock(block: ReleaseNoteBlock, key: number): ReactNode {
         </Tag>
       );
     }
+    case "quote":
+      return (
+        <div key={key} className="release-notes__quote">
+          {renderInline(block.text)}
+        </div>
+      );
     case "bullet":
       return (
         <div key={key} className="release-notes__item">

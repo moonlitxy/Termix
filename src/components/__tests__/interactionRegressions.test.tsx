@@ -73,8 +73,8 @@ describe("传输悬浮按钮与空目录回归", () => {
   it("空目录只显示暂无文件并隐藏上传提示", () => {
     expect(i18n).toContain('"sftp.emptyDir": "暂无文件"');
     expect(sftp).not.toContain("pickFunLocalized");
-    expect(sftp).toContain("{selectedPaths.length > 0 && (");
-    expect(sftp).toContain("sftp-pane__hint");
+    expect(sftp).not.toContain("selectionHint");
+    expect(sftp).not.toContain("sftp-pane__hint");
     expect(sftp).not.toContain('tr("sftp.clearScreen")');
   });
 });

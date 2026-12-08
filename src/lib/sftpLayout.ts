@@ -2,8 +2,7 @@
  * SFTP 列表布局稳定性 helper。
  *
  * 背景：选中文件后顶部曾出现批量操作条，导致文件行整体下移，
- * 单击后再双击容易点错进入错误目录。现改为不在顶部展示该条，
- * 已选数量只显示在底部提示区（不占行高、不推动列表）。
+ * 单击后再双击容易点错进入错误目录。现在不再展示选择提示条。
  */
 
 /** 同一目录二次刷新（后台补充目录大小）时不再重算列宽，避免列抖动 */
@@ -15,13 +14,4 @@ export function shouldAutoFit(
 ): boolean {
   if (customized || !hasItems) return false;
   return lastKey !== key;
-}
-
-/** 底部提示区只在有选中项时展示批量操作说明。 */
-export function selectionHint(
-  selectedCount: number,
-  t: (key: string, vars?: Record<string, number>) => string
-): string {
-  if (selectedCount <= 0) return "";
-  return t("sftp.selectionHint", { n: selectedCount });
 }

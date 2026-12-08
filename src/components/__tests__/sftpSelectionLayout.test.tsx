@@ -7,7 +7,7 @@ import { join } from "node:path";
 /**
  * 页面交互回归：单击选中文件/文件夹后，顶部不再出现选择条，
  * 列表不再整体下移，双击不会点错进入错误的目录。
- * 批量操作保留在右键菜单与底部提示区。
+ * 批量操作保留在右键菜单。
  */
 describe("SftpView 选中布局回归", () => {
   // @ts-ignore vitest node 环境提供 process
@@ -17,9 +17,9 @@ describe("SftpView 选中布局回归", () => {
     expect(src).not.toContain('<div className="sftp-batchbar"');
   });
 
-  it("已选数量只显示在底部提示区", () => {
-    expect(src).toContain("selectionHint(selectedPaths.length, tr)");
-    expect(src).toContain("sftp-pane__hint");
+  it("不再渲染底部选择提示条", () => {
+    expect(src).not.toContain("selectionHint");
+    expect(src).not.toContain("sftp-pane__hint");
   });
 
   it("后台补充目录大小时不重算列宽", () => {

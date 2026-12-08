@@ -5,6 +5,7 @@
 
 export type ReleaseNoteBlock =
   | { type: "heading"; level: 1 | 2 | 3; text: string }
+  | { type: "quote"; text: string }
   | { type: "bullet"; text: string }
   | { type: "ordered"; number: number; text: string }
   | { type: "paragraph"; text: string };
@@ -19,6 +20,7 @@ const HEADING_RE = /^(#{1,3})\s+(.*)$/;
 const BULLET_RE = /^[-*]\s+(.*)$/;
 const ORDERED_RE = /^(\d+)\.\s+(.*)$/;
 const RULE_RE = /^-{3,}$/;
+const INSTALL_TIP_RE = /安装提示|installation|auto-update fails|自动更新失败/i;
 const INLINE_RE =
   /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^\s<>()]+)/g;
 const MARKDOWN_LINK_RE = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/;
@@ -27,6 +29,8 @@ const MARKDOWN_LINK_RE = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/;
 export function parseReleaseNotes(raw: string): ReleaseNoteBlock[] {
   const blocks: ReleaseNoteBlock[] = [];
   const paragraph: string[] = [];
+  const quote: string[] = [];
+  let skipInstallTip = false;
 
   const flushParagraph = () => {
     const text = paragraph.join(" ").trim();
@@ -34,12 +38,26 @@ export function parseReleaseNotes(raw: string): ReleaseNoteBlock[] {
     paragraph.length = 0;
   };
 
+  const flushQuote = () => {
+    const text = quote.join("\n").trim();
+    if (text) blocks.push({ type: "quote", text });
+    quote.length = 0;
+  };
+
   for (const line of (raw ?? "").replace(/\r\n?/g, "\n").split("\n")) {
     const text = line.trim();
     if (!text) {
       flushParagraph();
+      flushQuote();
       continue;
     }
+    if (text.startsWith(">")) {
+      flushParagraph();
+      const content = text.replace(/^>\s?/, "").trim();
+      if (content && !INSTALL_TIP_RE.test(content)) quote.push(content);
+      continue;
+    }
+    flushQuote();
     if (text.startsWith("<!--") || RULE_RE.test(text)) {
       flushParagraph();
       continue;
@@ -49,9 +67,15 @@ export function parseReleaseNotes(raw: string): ReleaseNoteBlock[] {
     if (heading) {
       flushParagraph();
       const level = Math.min(3, heading[1].length) as 1 | 2 | 3;
-      blocks.push({ type: "heading", level, text: heading[2].trim() });
+      const headingText = heading[2].trim();
+      skipInstallTip = /^(安装提示|installation)(?:\s|$)/i.test(headingText);
+      if (!skipInstallTip) {
+        blocks.push({ type: "heading", level, text: headingText });
+      }
       continue;
     }
+
+    if (skipInstallTip) continue;
 
     const bullet = BULLET_RE.exec(text);
     if (bullet) {
@@ -75,6 +99,7 @@ export function parseReleaseNotes(raw: string): ReleaseNoteBlock[] {
   }
 
   flushParagraph();
+  flushQuote();
   return blocks;
 }
 

@@ -402,7 +402,6 @@ export function LocalFilesPane() {
               }
               role="button"
               tabIndex={0}
-              title={item.path}
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();

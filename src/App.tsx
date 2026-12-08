@@ -121,6 +121,7 @@ export default function App() {
   const activeTabId = useApp((s) => s.activeTabId);
   const activity = useApp((s) => s.activity);
   const sftpCollapsed = useApp((s) => s.sftpCollapsed);
+  const sidebarCollapsed = useApp((s) => s.sidebarCollapsed);
   const sftpContext = useApp((s) => s.sftpContext);
   const stackRef = useRef<HTMLDivElement>(null);
   const closePromptRef = useRef(false);
@@ -177,6 +178,21 @@ export default function App() {
     window.addEventListener(SETTINGS_CHANGE_EVENT, sync);
     return () => {
       window.removeEventListener(SETTINGS_CHANGE_EVENT, sync);
+    };
+  }, []);
+
+  // 系统文件拖到非上传区域时阻止 webview 打开本地文件。
+  useEffect(() => {
+    const isFileDrag = (e: DragEvent) =>
+      Array.from(e.dataTransfer?.types ?? []).includes("Files");
+    const prevent = (e: DragEvent) => {
+      if (isFileDrag(e)) e.preventDefault();
+    };
+    window.addEventListener("dragover", prevent);
+    window.addEventListener("drop", prevent);
+    return () => {
+      window.removeEventListener("dragover", prevent);
+      window.removeEventListener("drop", prevent);
     };
   }, []);
 
@@ -652,7 +668,14 @@ export default function App() {
         <TitleBar />
         <div className="app__main-row">
           <ActivityRail />
-          <SessionSidebar />
+          <div
+            className={
+              "app-sidebar" + (sidebarCollapsed ? " is-collapsed" : "")
+            }
+            aria-hidden={sidebarCollapsed}
+          >
+            <SessionSidebar />
+          </div>
           <div className="workspace-shell">
             <div className="workspace">{renderMain()}</div>
             <TransferWindow />

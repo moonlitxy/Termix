@@ -30,6 +30,8 @@ export function TitleBar() {
   const t = useT();
   const setActivity = useApp((s) => s.setActivity);
   const openPalette = useApp((s) => s.openPalette);
+  const sidebarCollapsed = useApp((s) => s.sidebarCollapsed);
+  const toggleSidebarCollapsed = useApp((s) => s.toggleSidebarCollapsed);
   const checking = useUpdate((s) => s.checking);
   const updateInfo = useUpdate((s) => s.info);
   const [avatarOpen, setAvatarOpen] = useState(false);
@@ -157,6 +159,26 @@ export function TitleBar() {
     >
       <WindowControls />
       <div className="titlebar__left">
+        <button
+          className={
+            "titlebar__sidebar-toggle" + (sidebarCollapsed ? " is-collapsed" : "")
+          }
+          type="button"
+          title={
+            sidebarCollapsed
+              ? t("titlebar.showSidebar")
+              : t("titlebar.hideSidebar")
+          }
+          aria-label={
+            sidebarCollapsed
+              ? t("titlebar.showSidebar")
+              : t("titlebar.hideSidebar")
+          }
+          aria-pressed={!sidebarCollapsed}
+          onClick={toggleSidebarCollapsed}
+        >
+          <Icon name="sidebar" size={14} />
+        </button>
         <span className="titlebar__brand">
           <span className="titlebar__brand-text">Termix</span>
         </span>

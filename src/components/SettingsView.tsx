@@ -190,7 +190,7 @@ export function SettingsView() {
       setUpdateMsg(t("st.updateFound", { v: info.latestVersion }));
       useUpdate.getState().openDialog();
     } else {
-      setUpdateMsg(t("st.updateLatest", { v: info.currentVersion }));
+      setUpdateMsg(t("st.updateLatestShort"));
     }
   };
 
@@ -788,148 +788,182 @@ export function SettingsView() {
           </div>
         </div>
 
-        <div className="ds-card st-section" data-cat="update">
-          <div className="res-card__head">
-            <span className="res-card__label">
-              <Icon name="download" size={14} />{t("st.updates")}
-            </span>
-          </div>
-          <div className="st-row">
-            <label>{t("st.currentVersion")}</label>
-            <span className="st-kbd">v{__TERMIX_VERSION__}</span>
-          </div>
-          <div className="st-row st-row--col">
-            <label>{t("st.updateMode")}</label>
-            <div className="st-seg" role="radiogroup" aria-label={t("st.updateMode")}>
-              {(
-                [
-                  ["direct", t("st.mode.direct")],
-                  ["mirror", t("st.mode.mirror")],
-                  ["proxy", t("st.mode.proxy")],
-                ] as const
-              ).map(([mode, text]) => (
+        <div className="ds-card st-section st-section--update" data-cat="update">
+          <div className="st-update-surface">
+            <div className="st-update-head">
+              <div className="st-update-version-block">
+                <span className="st-update-version-label">{t("st.currentVersion")}</span>
+                <span className="st-update-version">v{__TERMIX_VERSION__}</span>
+                {updateMsg && <span className="st-update-status">{updateMsg}</span>}
+              </div>
+              <div className="st-actions">
                 <button
-                  key={mode}
+                  className="ds-btn ds-btn--brand ds-btn--sm"
                   type="button"
-                  role="radio"
-                  aria-checked={settings.updateMode === mode}
-                  className={
-                    "st-seg__btn" + (settings.updateMode === mode ? " is-active" : "")
-                  }
-                  title={mode === "direct" ? t("st.mode.directTitle") : mode === "mirror" ? t("st.mode.mirrorTitle") : t("st.mode.proxyTitle")}
-                  onClick={() => set({ updateMode: mode })}
+                  disabled={checking}
+                  title={t("st.checkUpdateTitle")}
+                  onClick={() => void handleCheckUpdate()}
                 >
-                  {text}
+                  {checking ? t("st.checking") : t("st.check")}
                 </button>
-              ))}
-            </div>
-          </div>
-          {settings.updateMode === "mirror" && (
-            <>
-              <div className="st-row st-row--col">
-                <label>{t("st.mirrorSource")}</label>
-                <select
-                  className="ds-select"
-                  value={settings.updateMirror}
-                  onChange={(e) => set({ updateMirror: e.target.value })}
+                <button
+                  className="ds-btn ds-btn--secondary ds-btn--sm"
+                  type="button"
+                  disabled={checking}
+                  title={t("st.testTitle")}
+                  onClick={() => void handleTestUpdateEndpoint()}
                 >
-                  {UPDATE_MIRRORS.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                  <option value={CUSTOM_MIRROR_ID}>{t("st.mirrorCustom")}</option>
-                </select>
+                  {t("st.test")}
+                </button>
               </div>
-              {settings.updateMirror === CUSTOM_MIRROR_ID && (
-                <div className="st-row st-row--col">
-                  <label>自定义镜像地址</label>
-                  <input
-                    className="ds-input"
-                    value={settings.customMirror}
-                    placeholder={t("st.mirrorCustomPh")}
-                    spellCheck={false}
-                    onChange={(e) => set({ customMirror: e.target.value })}
-                  />
-                  {"error" in normalizeMirrorBase(settings.customMirror || " ") && settings.customMirror.trim() && (
-                    <div className="st-hint st-hint--error">
-                      {(normalizeMirrorBase(settings.customMirror) as { error: string }).error}
-                    </div>
-                  )}
-                </div>
-              )}
-              <div className="st-hint">
-                {(UPDATE_MIRRORS.find((m) => m.id === settings.updateMirror)?.tested ??
-                  t("st.mirrorCustomHint"))}
-              </div>
-            </>
-          )}
-          {(settings.updateMode === "mirror" || settings.updateMode === "proxy") && (
-            <div className="st-row st-row--col">
-              <label>
-                {settings.updateMode === "mirror" ? t("st.proxyOptional") : t("st.proxyAddr")}
-              </label>
-              <input
-                className="ds-input"
-                value={settings.updateProxy}
-                placeholder={t("st.proxyPh")}
-                spellCheck={false}
-                onChange={(e) => set({ updateProxy: e.target.value })}
-              />
-              {"error" in normalizeProxyUrl(settings.updateProxy || " ") && settings.updateProxy.trim() && (
-                <div className="st-hint st-hint--error">
-                  {(normalizeProxyUrl(settings.updateProxy) as { error: string }).error}
-                </div>
-              )}
-              {settings.updateMode === "mirror" && (
-                <div className="st-hint">{t("st.mirrorProxyHint")}</div>
-              )}
             </div>
-          )}
-          <div className="st-row">
-            <label>{t("st.currentChannel")}</label>
-            <span className="st-kbd">{t(updateEndpoint.key, updateEndpoint.vars)}</span>
-          </div>
-          <div className="st-row st-row--col">
-            <label>{t("st.releaseNotes")}</label>
-            {updateInfo ? (
-              <div className="st-release-notes">
-                <div className="st-release-notes__meta">
-                  <span>{t("st.latestVersion", { v: updateInfo.latestVersion })}</span>
-                  <span>{latestSource && t(latestSource.key, latestSource.vars)}</span>
+
+            <div className="st-update-body">
+              <section className="st-update-pane">
+              <div className="st-update-panel__head">
+                <span className="st-update-panel__title">{t("st.updateMode")}</span>
+                <span className="st-kbd st-update-channel">
+                  {t(updateEndpoint.key, updateEndpoint.vars)}
+                </span>
+              </div>
+              <div className="st-seg" role="radiogroup" aria-label={t("st.updateMode")}>
+                {(
+                  [
+                    ["direct", t("st.mode.direct")],
+                    ["mirror", t("st.mode.mirror")],
+                    ["proxy", t("st.mode.proxy")],
+                  ] as const
+                ).map(([mode, text]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.updateMode === mode}
+                    className={
+                      "st-seg__btn" + (settings.updateMode === mode ? " is-active" : "")
+                    }
+                    title={mode === "direct" ? t("st.mode.directTitle") : mode === "mirror" ? t("st.mode.mirrorTitle") : t("st.mode.proxyTitle")}
+                    onClick={() => set({ updateMode: mode })}
+                  >
+                    {text}
+                  </button>
+                ))}
+              </div>
+              <div className="st-update-fields">
+                {settings.updateMode === "mirror" && (
+                  <div className="st-field">
+                    <label>{t("st.mirrorSource")}</label>
+                    <div className="st-field__control">
+                      <select
+                        className="ds-select"
+                        value={settings.updateMirror}
+                        onChange={(e) => set({ updateMirror: e.target.value })}
+                      >
+                        {UPDATE_MIRRORS.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                        <option value={CUSTOM_MIRROR_ID}>{t("st.mirrorCustom")}</option>
+                      </select>
+                      <div className="st-hint">
+                        {(UPDATE_MIRRORS.find((m) => m.id === settings.updateMirror)?.tested ??
+                          t("st.mirrorCustomHint"))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {(settings.updateMode === "mirror" || settings.updateMode === "proxy") && (
+                  <div
+                    className={
+                      "st-field" +
+                      (settings.updateMode === "proxy" ? " st-field--wide" : "")
+                    }
+                  >
+                    <label>
+                      {settings.updateMode === "mirror" ? t("st.proxyOptional") : t("st.proxyAddr")}
+                    </label>
+                    <div className="st-field__control">
+                      <input
+                        className="ds-input"
+                        value={settings.updateProxy}
+                        placeholder={t("st.proxyPh")}
+                        spellCheck={false}
+                        onChange={(e) => set({ updateProxy: e.target.value })}
+                      />
+                      {"error" in normalizeProxyUrl(settings.updateProxy || " ") && settings.updateProxy.trim() && (
+                        <div className="st-hint st-hint--error">
+                          {(normalizeProxyUrl(settings.updateProxy) as { error: string }).error}
+                        </div>
+                      )}
+                      {settings.updateMode === "mirror" && (
+                        <div className="st-hint">{t("st.mirrorProxyHint")}</div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+              {settings.updateMode === "mirror" && settings.updateMirror === CUSTOM_MIRROR_ID && (
+                <div className="st-field st-field--wide">
+                  <label>自定义镜像地址</label>
+                  <div className="st-field__control">
+                    <input
+                      className="ds-input"
+                      value={settings.customMirror}
+                      placeholder={t("st.mirrorCustomPh")}
+                      spellCheck={false}
+                      onChange={(e) => set({ customMirror: e.target.value })}
+                    />
+                    {"error" in normalizeMirrorBase(settings.customMirror || " ") && settings.customMirror.trim() && (
+                      <div className="st-hint st-hint--error">
+                        {(normalizeMirrorBase(settings.customMirror) as { error: string }).error}
+                      </div>
+                    )}
+                  </div>
                 </div>
+              )}
+              <div className="st-update-pane__foot">
+                {t("st.updateVerifyHint")}
+              </div>
+              </section>
+
+              <section className="st-update-pane st-update-pane--notes">
+              <div className="st-update-panel__head">
+                <span className="st-update-panel__title">{t("st.releaseNotesTitle")}</span>
+                {latestSource && (
+                  <span className="st-update-meta">
+                    {t(latestSource.key, latestSource.vars)}
+                  </span>
+                )}
+              </div>
+              {updateInfo ? (
                 <ReleaseNotes
                   notes={updateInfo.releaseNotes}
                   emptyText={t("update.noNotes")}
-                  collapsedHeight={240}
+                  collapsedHeight={280}
                 />
-              </div>
-            ) : (
-              <div className="st-hint">{t("st.releaseNotesHint")}</div>
-            )}
-          </div>
-          <div className="st-row">
-            <label />
-            <div className="st-actions">
-              <button
-                className="ds-btn ds-btn--brand ds-btn--sm"
-                type="button"
-                disabled={checking}
-                title={t("st.checkUpdateTitle")}
-                onClick={() => void handleCheckUpdate()}
-              >
-                {checking ? t("st.checking") : t("st.check")}
-              </button>
-              <button
-                className="ds-btn ds-btn--secondary ds-btn--sm"
-                type="button"
-                disabled={checking}
-                title={t("st.testTitle")}
-                onClick={() => void handleTestUpdateEndpoint()}
-              >{t("st.test")}</button>
+              ) : (
+                <div className="st-hint">{t("st.releaseNotesHint")}</div>
+              )}
+              {updateInfo && (
+                <div className="st-update-pane__foot">
+                  <span>{t("st.manualDownloadHint")}</span>
+                  <button
+                    type="button"
+                    className="st-link"
+                    onClick={() =>
+                      void ipc
+                        .openExternal(updateInfo.releaseUrl)
+                        .catch(() => undefined)
+                    }
+                  >
+                    {t("st.openReleasePage")}
+                  </button>
+                </div>
+              )}
+              </section>
             </div>
           </div>
-          {updateMsg && <div className="st-hint">{updateMsg}</div>}
         </div>
       </div>
       </div>

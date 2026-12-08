@@ -1,15 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { selectionHint, shouldAutoFit } from "../sftpLayout";
-
-const t = (key: string, vars?: Record<string, number>) =>
-  key === "sftp.selectionHint" ? `selected ${vars?.n}` : "";
+import { shouldAutoFit } from "../sftpLayout";
 
 describe("sftpLayout 列表稳定性", () => {
-  it("选中后提示只出现在底部，不推动列表", () => {
-    expect(selectionHint(0, t)).toBe("");
-    expect(selectionHint(2, t)).toContain("selected 2");
-  });
-
   it("同目录后台补充时不再重算列宽", () => {
     const key = "conn-1|/tmp";
     // 首次快速列表到达：需要自适应

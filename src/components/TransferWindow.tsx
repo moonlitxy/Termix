@@ -178,7 +178,7 @@ export function TransferWindow() {
 
   // 持久化位置也要随工作区尺寸变化重新夹紧，避免缩窗后按钮跑到可视区外。
   useEffect(() => {
-    if (open || transfers.length === 0 || !pillPosition) return;
+    if (transfers.length === 0 || !pillPosition) return;
     const pill = pillRef.current;
     const parent = pill?.offsetParent as HTMLElement | null;
     if (!pill || !parent) return;
@@ -204,7 +204,7 @@ export function TransferWindow() {
       window.cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [open, hasPillPosition, transfers.length]);
+  }, [hasPillPosition, transfers.length]);
 
   useEffect(() => {
     if (menu && !transfers.some((task) => task.id === menu.task.id)) {
@@ -281,9 +281,13 @@ export function TransferWindow() {
     saveSettings({ ...loadSettings(), transferWindowOpen: false });
   };
 
-  const openWindowFromPill = () => {
+  const toggleWindowFromPill = () => {
     setPillMenu(null);
-    openWindow();
+    if (open) {
+      closeWindow();
+    } else {
+      openWindow();
+    }
   };
 
   const resetPillPosition = () => {
@@ -356,7 +360,7 @@ export function TransferWindow() {
       suppressPillClickRef.current = false;
       return;
     }
-    openWindowFromPill();
+    toggleWindowFromPill();
   };
 
   const openPillMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -589,77 +593,78 @@ export function TransferWindow() {
     if (layoutRef.current) saveLayout(layoutRef.current);
   };
 
-  if (!open) {
-    if (transfers.length === 0) return null;
-    const pillStyle: React.CSSProperties | undefined = pillPosition
-      ? {
-          left: pillPosition.x,
-          top: pillPosition.y,
-          right: "auto",
-          bottom: "auto",
-        }
-      : undefined;
-    return (
-      <>
-        <button
-          ref={pillRef}
-          className={"tf-pill" + (pillDragging ? " is-dragging" : "")}
-          style={pillStyle}
-          type="button"
-          title={tr("transfer.pillTitle")}
-          onPointerDown={beginPillDrag}
-          onPointerMove={movePillDrag}
-          onPointerUp={endPillDrag}
-          onPointerCancel={endPillDrag}
-          onLostPointerCapture={endPillDrag}
-          onClick={handlePillClick}
-          onContextMenu={openPillMenu}
-        >
-          <Icon name="download" size={14} />
-          <span>{tr("transfer.pill")}</span>
-          {activeCount > 0 && (
-            <span className="tf-pill__count">{activeCount}</span>
-          )}
-        </button>
-        {pillMenu && (
-          <>
-            <div
-              className="tf-pill-menu-backdrop"
-              onClick={() => setPillMenu(null)}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                setPillMenu(null);
-              }}
-            />
-            <div
-              className="tf-pill-menu"
-              role="menu"
-              style={{ left: pillMenu.x, top: pillMenu.y }}
-            >
-              <button
-                type="button"
-                className="tf-pill-menu__item"
-                role="menuitem"
-                onClick={openWindowFromPill}
-              >
-                <Icon name="download" size={12} />
-                {tr("transfer.open")}
-              </button>
-              <button
-                type="button"
-                className="tf-pill-menu__item"
-                role="menuitem"
-                onClick={resetPillPosition}
-              >
-                <Icon name="refresh" size={12} />
-                {tr("transfer.resetPill")}
-              </button>
-            </div>
-          </>
+  if (!open && transfers.length === 0) return null;
+
+  const pillStyle: React.CSSProperties | undefined = pillPosition
+    ? {
+        left: pillPosition.x,
+        top: pillPosition.y,
+        right: "auto",
+        bottom: "auto",
+      }
+    : undefined;
+  const pill = (open || transfers.length > 0) && (
+    <>
+      <button
+        ref={pillRef}
+        className={"tf-pill" + (pillDragging ? " is-dragging" : "")}
+        style={pillStyle}
+        type="button"
+        title={open ? tr("transfer.close") : tr("transfer.pillTitle")}
+        onPointerDown={beginPillDrag}
+        onPointerMove={movePillDrag}
+        onPointerUp={endPillDrag}
+        onPointerCancel={endPillDrag}
+        onLostPointerCapture={endPillDrag}
+        onClick={handlePillClick}
+        onContextMenu={openPillMenu}
+      >
+        <Icon name="download" size={14} />
+        <span>{tr("transfer.pill")}</span>
+        {activeCount > 0 && (
+          <span className="tf-pill__count">{activeCount}</span>
         )}
-      </>
-    );
-  }
+      </button>
+      {pillMenu && (
+        <>
+          <div
+            className="tf-pill-menu-backdrop"
+            onClick={() => setPillMenu(null)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setPillMenu(null);
+            }}
+          />
+          <div
+            className="tf-pill-menu"
+            role="menu"
+            style={{ left: pillMenu.x, top: pillMenu.y }}
+          >
+            <button
+              type="button"
+              className="tf-pill-menu__item"
+              role="menuitem"
+              onClick={toggleWindowFromPill}
+            >
+              <Icon name={open ? "x" : "download"} size={12} />
+              {open ? tr("transfer.close") : tr("transfer.open")}
+            </button>
+            <button
+              type="button"
+              className="tf-pill-menu__item"
+              role="menuitem"
+              onClick={resetPillPosition}
+            >
+              <Icon name="refresh" size={12} />
+              {tr("transfer.resetPill")}
+            </button>
+          </div>
+        </>
+      )}
+    </>
+  );
+
+  if (!open) return <>{pill}</>;
 
   const windowStyle: React.CSSProperties = layout
     ? {
@@ -675,7 +680,7 @@ export function TransferWindow() {
         height: DEFAULT_HEIGHT,
       };
 
-  return (
+  const windowNode = (
     <div
       ref={rootRef}
       className={"tf-window" + (dragging ? " is-dragging" : "")}
@@ -859,5 +864,12 @@ export function TransferWindow() {
       />
       <TransferContextMenu menu={menu} onClose={() => setMenu(null)} />
     </div>
+  );
+
+  return (
+    <>
+      {windowNode}
+      {pill}
+    </>
   );
 }

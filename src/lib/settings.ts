@@ -43,6 +43,8 @@ export interface Settings {
   transferWindowOpen: boolean;
   /** 启动后是否默认展开底部命令输入框 */
   commandInputDefaultOpen: boolean;
+  /** 左侧会话/监控面板是否收起 */
+  sidebarCollapsed: boolean;
   sftpCollapsed: boolean;
   lastLocalPath: string;
   /** 软件更新通道：direct 直连（默认）/ mirror 镜像加速 / proxy 代理 */
@@ -73,6 +75,7 @@ export const DEFAULT_SETTINGS: Settings = {
   rightPanelExpanded: false,
   transferWindowOpen: false,
   commandInputDefaultOpen: false,
+  sidebarCollapsed: false,
   sftpCollapsed: false,
   lastLocalPath: "",
   updateMode: "direct",

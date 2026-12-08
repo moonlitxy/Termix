@@ -292,12 +292,7 @@ jobs:
       - name: Generate release notes
         shell: bash
         run: |
-          {
-            printf '## 安装提示\n\n'
-            printf '如应用内自动更新失败，请从 [Releases 页面](https://github.com/moonlitxy/Termix/releases/latest) 手动下载最新安装包。\n'
-            printf 'If automatic update fails, download the latest installer manually from the Releases page above.\n\n'
-            bash scripts/release-notes.sh "$GITHUB_REF_NAME"
-          } > "$RUNNER_TEMP/release-notes.md"
+          bash scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
 
       # 先创建 draft，资产上传完成后再显式发布；中途失败最多留下不可见草稿。
       - name: Create draft release

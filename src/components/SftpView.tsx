@@ -9,7 +9,7 @@ import { useClampedMenuPosition } from "../lib/contextMenu";
 import { filterItems } from "../lib/fileFilter";
 import { rangeSelection, selectAllPaths, toggleSelection } from "../lib/selection";
 import { getVirtualRange } from "../lib/virtualList";
-import { selectionHint, shouldAutoFit } from "../lib/sftpLayout";
+import { shouldAutoFit } from "../lib/sftpLayout";
 import {
   formatHistoryTime,
   HISTORY_RETENTION_LIMIT,
@@ -19,6 +19,13 @@ import { filterQuickSnippets } from "../lib/quickSnippets";
 import { scheduleRemoteCwdSync } from "../lib/shellCommand";
 import { selectWorkspaceTargetTab } from "../lib/workspaceTarget";
 import { useT } from "../lib/i18n";
+import {
+  collectDroppedTree,
+  hasExternalFiles,
+  readDropEntries,
+  splitTopLevel,
+  stageDroppedTree,
+} from "../lib/dropUpload";
 import { confirmDialog, promptDialog, toast } from "../store/feedback";
 import { LocalFilesPane } from "./LocalFilesPane";
 import type { CommandHistory, SftpItem, Snippet } from "../types";
@@ -212,6 +219,23 @@ export function SftpView() {
   const filterRef = useRef<HTMLInputElement>(null);
   const [dropHover, setDropHover] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  // 系统拖入文件会先暂存到临时目录；上传任务结束后按 stage 清理。
+  const stagedTaskStageRef = useRef(new Map<string, string>());
+  const stagedPendingRef = useRef(new Map<string, number>());
+  const stagedKeepRef = useRef(new Set<string>());
+  // 从 Finder / 资源管理器落下时，部分平台会把落点当成一次点击，吞掉这次误选。
+  const ignoreDropClickRef = useRef(false);
+  const releaseStagedSlot = (stageId: string) => {
+    const left = (stagedPendingRef.current.get(stageId) ?? 1) - 1;
+    if (left > 0) {
+      stagedPendingRef.current.set(stageId, left);
+      return;
+    }
+    stagedPendingRef.current.delete(stageId);
+    if (!stagedKeepRef.current.delete(stageId)) {
+      void ipc.dropStageCleanup(stageId).catch(() => undefined);
+    }
+  };
   const [listViewport, setListViewport] = useState({ scrollTop: 0, height: 0 });
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({
     key: "name",
@@ -429,6 +453,18 @@ export function SftpView() {
   useEffect(() => {
     let un: (() => void) | undefined;
     onTransferProgress((e) => {
+      const stageId = stagedTaskStageRef.current.get(e.taskId);
+      if (stageId) {
+        stagedTaskStageRef.current.delete(e.taskId);
+        if (e.status === "failed") stagedKeepRef.current.add(stageId);
+        if (
+          e.status === "completed" ||
+          e.status === "failed" ||
+          e.status === "cancelled"
+        ) {
+          releaseStagedSlot(stageId);
+        }
+      }
       if (e.status === "completed") {
         if (e.direction === "upload") {
           useApp.getState().invalidateRemoteCache();
@@ -447,8 +483,8 @@ export function SftpView() {
     };
   }, []);
 
-  // 系统文件拖入（Tauri webview 事件）：默认 Tauri 拖拽开启时监听；
-  // 主窗口已改用 HTML5 拖拽以支持会话拖动，此监听保留兼容旧配置。
+  // 系统文件拖入（Tauri webview 事件）：仅在原生拖放开启时生效。
+  // 当前主窗口为了应用内 HTML5 拖拽关闭了原生拖放，系统文件由 HTML5 drop 处理。
   useEffect(() => {
     // Tauri 2 默认不注入 window.__TAURI__；内部注入的是 __TAURI_INTERNALS__。
     // 之前用 __TAURI__ 判断会导致整个拖拽监听被跳过，系统文件拖入完全无反应。
@@ -802,6 +838,10 @@ export function SftpView() {
     item: SftpItem,
     modifiers: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }
   ) => {
+    if (ignoreDropClickRef.current) {
+      ignoreDropClickRef.current = false;
+      return;
+    }
     if (modifiers.shiftKey) {
       setSelectedPaths(rangeSelection(filteredItems, anchorPath, item.path));
     } else if (modifiers.metaKey || modifiers.ctrlKey) {
@@ -931,6 +971,62 @@ export function SftpView() {
       }
       toast.success(tr("sftp.queuedUpload", { n: name }));
     } catch (e) {
+      toast.error(tr("sftp.uploadFailed", { e: String(e) }));
+    }
+  };
+
+  // Finder / 资源管理器拖入：HTML5 drop 只能拿到 File 内容，先落临时目录，
+  // 再复用现有的按路径上传队列（目录、断点续传和进度展示都保持不变）。
+  const uploadDroppedDataTransfer = async (dataTransfer: DataTransfer) => {
+    if (!sftpContext) {
+      toast.warning(tr("sftp.connectFirst"));
+      return;
+    }
+    let staged: { stageId: string; root: string } | null = null;
+    try {
+      const { entries, files } = readDropEntries(dataTransfer);
+      if (entries.length === 0 && files.length === 0) return;
+      const tree = await collectDroppedTree(entries, files);
+      const { files: topFiles, dirs: topDirs } = splitTopLevel(tree);
+      if (topFiles.length === 0 && topDirs.length === 0) return;
+      toast.info(tr("sftp.dropPreparing"));
+      staged = await stageDroppedTree(tree);
+      const stageId = staged.stageId;
+      stagedPendingRef.current.set(stageId, topDirs.length + topFiles.length);
+      const failures: string[] = [];
+      const startUpload = async (relativePath: string, isDir: boolean) => {
+        try {
+          const localPath = joinPath(staged!.root, relativePath);
+          const remoteDest = joinPath(remotePath, relativePath);
+          const taskId = isDir
+            ? await ipc.sftpUploadDir(
+                sftpContext.connectionId,
+                sftpContext.sessionId,
+                localPath,
+                remoteDest
+              )
+            : await ipc.sftpUpload(
+                sftpContext.connectionId,
+                sftpContext.sessionId,
+                localPath,
+                remoteDest
+              );
+          stagedTaskStageRef.current.set(taskId, stageId);
+        } catch (e) {
+          failures.push(`${relativePath}: ${String(e)}`);
+          releaseStagedSlot(stageId);
+        }
+      };
+      for (const dir of topDirs) await startUpload(dir, true);
+      for (const file of topFiles) await startUpload(file.relPath, false);
+      if (failures.length > 0) {
+        toast.error(
+          tr("sftp.uploadFailedN", { n: failures.length, files: failures.join("\n") }),
+          tr("sftp.uploadFailedTitle")
+        );
+      }
+    } catch (e) {
+      if (staged) await ipc.dropStageCleanup(staged.stageId).catch(() => undefined);
       toast.error(tr("sftp.uploadFailed", { e: String(e) }));
     }
   };
@@ -1288,6 +1384,7 @@ export function SftpView() {
             onKeyDown={handleListKeyDown}
             onDragOver={(e) => {
               e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
               setDropHover(true);
             }}
             onDragLeave={() => {
@@ -1296,11 +1393,25 @@ export function SftpView() {
             onDrop={(e) => {
               e.preventDefault();
               setDropHover(false);
+              setSelectedPaths([]);
+              setAnchorPath(null);
+              useApp.getState().selectRemote(null);
+              ignoreDropClickRef.current = true;
+              window.setTimeout(() => {
+                ignoreDropClickRef.current = false;
+              }, 500);
               const localPath = e.dataTransfer.getData("application/x-termix-local");
               if (localPath) {
                 const isDir =
                   e.dataTransfer.getData("application/x-termix-local-dir") === "1";
                 void uploadLocalPath(localPath, isDir);
+                return;
+              }
+              if (
+                hasExternalFiles(e.dataTransfer) ||
+                e.dataTransfer.files.length > 0
+              ) {
+                void uploadDroppedDataTransfer(e.dataTransfer);
               }
             }}
             onContextMenu={(e) => {
@@ -1446,7 +1557,6 @@ export function SftpView() {
                   e.stopPropagation();
                   openItemMenu(it, { x: e.clientX, y: e.clientY });
                 }}
-                title={it.path}
               >
                 <span className="sftp-row__name">
                   <span
@@ -1512,19 +1622,6 @@ export function SftpView() {
               <div>{filterQuery ? tr("sftp.noMatch") : tr("sftp.emptyDir")}</div>
             </div>
           )}
-            {selectedPaths.length > 0 && (
-              <div className="sftp-pane__hint">
-                <span>{selectionHint(selectedPaths.length, tr)}</span>
-                <button
-                  className="sftp-hint__clear"
-                  type="button"
-                  title={tr("sftp.clearSel")}
-                  onClick={clearSelection}
-                >
-                  清空
-                </button>
-              </div>
-            )}
           </div>
         </div>
       )}

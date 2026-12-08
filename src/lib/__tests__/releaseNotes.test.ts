@@ -55,4 +55,62 @@ describe("releaseNotes 解析", () => {
       { type: "paragraph", text: "第三段" },
     ]);
   });
+
+  it("引用块合并为弱提示并保留换行", () => {
+    expect(
+      parseReleaseNotes(
+        [
+          "> **备注**：这是引用提示。",
+          "> **Note**: This is a quoted note.",
+          "",
+          "## 更新内容",
+          "",
+          "- 修复问题",
+        ].join("\n")
+      )
+    ).toEqual([
+      {
+        type: "quote",
+        text: "**备注**：这是引用提示。\n**Note**: This is a quoted note.",
+      },
+      { type: "heading", level: 2, text: "更新内容" },
+      { type: "bullet", text: "修复问题" },
+    ]);
+  });
+
+  it("过滤旧版安装提示标题和引用块", () => {
+    expect(
+      parseReleaseNotes(
+        [
+          "## 安装提示",
+          "",
+          "如自动更新失败，请手动下载。",
+          "If auto-update fails, download manually.",
+          "",
+          "## 更新内容",
+          "",
+          "- 修复问题",
+        ].join("\n")
+      )
+    ).toEqual([
+      { type: "heading", level: 2, text: "更新内容" },
+      { type: "bullet", text: "修复问题" },
+    ]);
+
+    expect(
+      parseReleaseNotes(
+        [
+          "> **安装提示**：自动更新失败时请手动下载。",
+          "> **Installation**: Download manually if auto-update fails.",
+          "",
+          "## 更新内容",
+          "",
+          "- 修复问题",
+        ].join("\n")
+      )
+    ).toEqual([
+      { type: "heading", level: 2, text: "更新内容" },
+      { type: "bullet", text: "修复问题" },
+    ]);
+  });
 });

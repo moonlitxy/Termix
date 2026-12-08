@@ -35,6 +35,7 @@ import scrollText from "../assets/icons/scroll-text.svg?raw";
 import search from "../assets/icons/search.svg?raw";
 import send from "../assets/icons/send.svg?raw";
 import settings from "../assets/icons/settings.svg?raw";
+import sidebar from "../assets/icons/sidebar.svg?raw";
 import sparkles from "../assets/icons/sparkles.svg?raw";
 import terminalSvg from "../assets/icons/terminal.svg?raw";
 import trash from "../assets/icons/trash.svg?raw";
@@ -86,6 +87,7 @@ const ICONS: Record<string, string> = {
   search,
   send,
   settings,
+  sidebar,
   sparkles,
   terminal: terminalSvg,
   trash,

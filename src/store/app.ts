@@ -66,6 +66,8 @@ interface AppState {
   remoteCache: Record<string, RemoteCacheValue & { ts: number }>;
   /** SFTP 面板收起状态：收起后仅保留工具栏条 */
   sftpCollapsed: boolean;
+  /** 左侧会话/监控面板收起状态 */
+  sidebarCollapsed: boolean;
   /** 右侧资源面板展开状态：收起时仅保留迷你指标条 */
   rightPanelExpanded: boolean;
   /** 悬浮传输窗口是否展开 */
@@ -115,6 +117,8 @@ interface AppState {
   invalidateRemoteCache: () => void;
   /** 切换 SFTP 面板收起/展开状态 */
   toggleSftpCollapsed: () => void;
+  /** 切换左侧会话/监控面板收起/展开状态 */
+  toggleSidebarCollapsed: () => void;
   setRightPanelExpanded: (open: boolean) => void;
   setTransferWindowOpen: (open: boolean) => void;
   setCommandInputOpen: (open: boolean) => void;
@@ -186,6 +190,8 @@ export const useApp = create<AppState>((set, get) => ({
   remoteError: null,
   remoteCache: {},
   sftpCollapsed: false,
+  sidebarCollapsed:
+    typeof window === "undefined" ? false : loadSettings().sidebarCollapsed,
   rightPanelExpanded: false,
   transferWindowOpen: false,
   commandInputOpen: false,
@@ -530,6 +536,12 @@ export const useApp = create<AppState>((set, get) => ({
       const next = !s.sftpCollapsed;
       saveSettings({ ...loadSettings(), sftpCollapsed: next });
       return { sftpCollapsed: next };
+    }),
+  toggleSidebarCollapsed: () =>
+    set((s) => {
+      const next = !s.sidebarCollapsed;
+      saveSettings({ ...loadSettings(), sidebarCollapsed: next });
+      return { sidebarCollapsed: next };
     }),
   setRightPanelExpanded: (open) => set({ rightPanelExpanded: open }),
   setTransferWindowOpen: (open) => set({ transferWindowOpen: open }),
