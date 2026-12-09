@@ -6,9 +6,14 @@ import { ipc } from "../lib/ipc";
 import { loadSettings, SETTINGS_CHANGE_EVENT } from "../lib/settings";
 import { resBarColor, resTextColor } from "../lib/resColor";
 import { formatBytePair, formatBytes } from "../lib/formatBytes";
+import {
+  cachedServerIps,
+  ensureServerIps,
+  refreshServerIps,
+} from "../lib/serverIpCache";
 import { useT } from "../lib/i18n";
 import { toast } from "../store/feedback";
-import type { ProcInfo, ServerIpAddresses, SysInfo } from "../types";
+import type { ProcInfo, ServerIpAddresses } from "../types";
 
 function polyline(points: number[], width = 600, height = 160): string {
   if (points.length === 0) return "";
@@ -36,8 +41,7 @@ export function MonitorView() {
   const metrics = useMonitor((s) => s.metrics);
   const netSpeed = useMonitor((s) => s.netSpeed);
   const cpuHist = useMonitor((s) => s.cpuHist);
-  const [sysInfo, setSysInfo] = useState<SysInfo | null>(null);
-
+  const sysInfo = useMonitor((s) => s.sysInfo);
   const connectionId = selectMonitorConnection(sftpContext, tabs, activeTabId);
 
   useEffect(() => {
@@ -49,21 +53,12 @@ export function MonitorView() {
     let stopped = false;
     let pv: number | undefined;
     let pendingIp = false;
-    const loadSysInfo = async () => {
-      try {
-        const info = await ipc.systemInfo(connectionId);
-        if (!stopped) setSysInfo(info);
-      } catch {
-        if (!stopped) setSysInfo(null);
-      }
-    };
-    void loadSysInfo();
     const loadIps = async () => {
       if (pendingIp) return;
       pendingIp = true;
       setIpLoading(true);
       try {
-        const addresses = await ipc.serverIpAddresses(connectionId);
+        const addresses = await ensureServerIps(connectionId);
         if (!stopped) setServerIps(addresses);
       } catch {
         if (!stopped) setServerIps({ private: [], public: [] });
@@ -88,7 +83,10 @@ export function MonitorView() {
       pv = setInterval(() => void load(), Math.max(interval * 3, 10000));
     };
     startProcs();
-    void loadIps();
+    // IP 极少变化：每个连接只自动查询一次，之后靠卡片上的“刷新”按钮更新。
+    const cachedIps = cachedServerIps(connectionId);
+    if (cachedIps) setServerIps(cachedIps);
+    else void loadIps();
     const onSettings = () => startProcs();
     window.addEventListener(SETTINGS_CHANGE_EVENT, onSettings);
     return () => {
@@ -162,8 +160,6 @@ export function MonitorView() {
   const cpu = metrics?.cpu ?? 0;
   const memPct = metrics && metrics.memTotal > 0 ? (metrics.memUsed / metrics.memTotal) * 100 : 0;
   const disk = metrics?.diskUsedPct ?? 0;
-  const sysMemUsed = metrics?.memUsed ?? sysInfo?.memUsed ?? 0;
-  const sysMemTotal = metrics?.memTotal ?? sysInfo?.memTotal ?? 0;
   // 磁盘详情优先取根分区，其次第一个分区
   const rootDisk =
     metrics?.disks.find((d) => d.mount === "/") ?? metrics?.disks[0];
@@ -197,14 +193,6 @@ export function MonitorView() {
             <span className="sys-item__value" title={sysInfo?.cpuModel}>
               {sysInfo?.cpuCores ? t("mon.cores", { n: sysInfo.cpuCores }) : "-"}
               {sysInfo?.cpuModel ? ` · ${sysInfo.cpuModel}` : ""}
-            </span>
-          </div>
-          <div className="sys-item">
-            <span className="sys-item__label">{t("mon.memory")}</span>
-            <span className="sys-item__value">
-              {sysMemTotal > 0
-                ? `${formatBytePair(sysMemUsed, sysMemTotal)} (${((sysMemUsed / sysMemTotal) * 100).toFixed(1)}%)`
-                : "-"}
             </span>
           </div>
         </div>
@@ -337,7 +325,7 @@ export function MonitorView() {
             onClick={() => {
               if (!connectionId) return;
               setIpLoading(true);
-              void ipc.serverIpAddresses(connectionId)
+              void refreshServerIps(connectionId)
                 .then(setServerIps)
                 .catch(() => setServerIps({ private: [], public: [] }))
                 .finally(() => setIpLoading(false));

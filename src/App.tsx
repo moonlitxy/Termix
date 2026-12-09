@@ -10,6 +10,8 @@ import {
 import { useApp } from "./store/app";
 import { t as translate, useT } from "./lib/i18n";
 import { useMonitor, selectMonitorConnection } from "./store/monitor";
+import { ensureSysInfo, retainSysInfo } from "./lib/sysInfoCache";
+import { retainServerIps } from "./lib/serverIpCache";
 import { ActivityRail } from "./components/ActivityRail";
 import { TitleBar } from "./components/TitleBar";
 import { SessionSidebar } from "./components/SessionSidebar";
@@ -241,6 +243,10 @@ export default function App() {
       .filter((tab) => tab.status === "connected" && tab.connectionId)
       .map((tab) => tab.connectionId!);
     useMonitor.getState().prefetch(connIds);
+    // 静态系统信息（OS/内核/架构/CPU）连接后只取一次；断开/关闭的缓存随之清理。
+    retainSysInfo(connIds);
+    retainServerIps(connIds);
+    connIds.forEach((id) => void ensureSysInfo(id));
   }, [tabs]);
 
   useEffect(() => {

@@ -3,6 +3,7 @@ import { selectMonitorConnection, useMonitor } from "../store/monitor";
 import { toast } from "../store/feedback";
 import { formatBytePair, formatBytes } from "../lib/formatBytes";
 import { getLang, useT } from "../lib/i18n";
+import { extractCpuFreq } from "../lib/sysInfoCache";
 
 function formatUptime(sec: number, en: boolean): string {
   if (!sec) return "-";
@@ -99,6 +100,7 @@ export function SidebarStats() {
 
   const metrics = useMonitor((s) => s.metrics);
   const netSpeed = useMonitor((s) => s.netSpeed);
+  const sysInfo = useMonitor((s) => s.sysInfo);
   const connectionId = selectMonitorConnection(sftpContext, tabs, activeTabId);
   const connectionTab =
     tabs.find((tab) => tab.connectionId === connectionId) ??
@@ -159,7 +161,13 @@ export function SidebarStats() {
   const load = metrics
     ? `${metrics.load1.toFixed(2)} ${metrics.load5.toFixed(2)} ${metrics.load15.toFixed(2)}`
     : "-";
-  const loadTitle = metrics ? t("stats.loadTitle") : undefined;
+  const cores = sysInfo?.cpuCores ?? 0;
+  const cpuFreq = sysInfo ? extractCpuFreq(sysInfo.cpuModel) : "";
+  const loadTitle = metrics
+    ? cores
+      ? t("stats.loadTitleCores", { n: cores })
+      : t("stats.loadTitle")
+    : undefined;
   const copyInfo = async () => {
     try {
       await navigator.clipboard.writeText(
@@ -201,11 +209,18 @@ export function SidebarStats() {
         label="CPU"
         value={metrics ? cpu : 0}
         ready={!!metrics}
+        detail={cores ? t("stats.cores", { n: cores }) : undefined}
         title={
           metrics
             ? t("stats.cpuDetail", {
                 cpu,
-                extra: "",
+                extra:
+                  cores || cpuFreq
+                    ? t("stats.cpuCoresFreq", {
+                        cores: cores ? t("stats.cores", { n: cores }) : "",
+                        freq: cpuFreq ? ` · ${cpuFreq}` : "",
+                      })
+                    : "",
               })
             : t("stats.cpuWaiting")
         }

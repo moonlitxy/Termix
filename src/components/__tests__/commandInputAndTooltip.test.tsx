@@ -211,10 +211,14 @@ describe("GlobalTooltip 与 CommandInput 交互回归", () => {
     expect(sftpSrc).toContain("mtime: 136");
   });
 
-  it("监控页按需加载系统信息，不影响连接建立", () => {
-    expect(monitorSrc).toContain("setSysInfo(info)");
+  it("静态系统信息连接时采集一次，监控页打开时复用 store 数据", () => {
+    expect(monitorSrc).toContain("s.sysInfo");
+    expect(monitorSrc).not.toContain("ipc.systemInfo");
     expect(monitorSrc).toContain("aria-busy");
-    expect(monitorSrc).toContain("ipc.systemInfo");
+    expect(monitorSrc).toContain("ensureServerIps");
+    expect(appSrc).toContain("ensureSysInfo");
+    expect(appSrc).toContain("retainSysInfo");
+    expect(appSrc).toContain("retainServerIps");
   });
 
   it("终端断开后不自动重连，右键菜单不弹悬浮提示", () => {

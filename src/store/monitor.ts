@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { ipc } from "../lib/ipc";
 import { loadSettings, SETTINGS_CHANGE_EVENT } from "../lib/settings";
-import type { Metrics } from "../types";
+import { cachedSysInfo, ensureSysInfo } from "../lib/sysInfoCache";
+import type { Metrics, SysInfo } from "../types";
 
 /**
  * 全局共享的监控数据源（单一轮询循环）。
@@ -60,6 +61,7 @@ export function computeUptimeSec(
 interface MonitorSnapshot {
   metrics: Metrics;
   netSpeed: { rx: number; tx: number };
+  sysInfo: SysInfo | null;
   cpuHist: number[];
   lastSampleAt: number;
   uptimeBase: { uptime: number; ts: number };
@@ -74,6 +76,8 @@ interface MonitorState {
   connectionId: string | null;
   metrics: Metrics | null;
   netSpeed: { rx: number; tx: number };
+  /** 静态系统信息（OS/内核/架构/CPU）：连接建立时取一次，监控页与侧栏复用 */
+  sysInfo: SysInfo | null;
   /** CPU 使用率滚动历史（近 60 个采样），驱动迷你曲线 */
   cpuHist: number[];
   /** 最近一次成功采样的本地时刻 */
@@ -116,7 +120,6 @@ function startPolling(
   // 每秒 tick：本地时钟驱动运行时长连续递增，与监控刷新间隔无关
   tickTimer = window.setInterval(() => set({ nowTs: Date.now() }), 1000);
 
-  // 连接建立时获取一次系统信息（OS/内核/CPU/内存），监控页复用，避免打开时等待。
   let busy = false;
   let lastTs = 0;
   let lastSample: Metrics | null = null;
@@ -149,6 +152,7 @@ function startPolling(
           snapshotCache.set(connId, {
             metrics: m,
             netSpeed,
+            sysInfo: s.sysInfo,
             cpuHist,
             lastSampleAt: ts,
             uptimeBase,
@@ -184,6 +188,7 @@ const EMPTY = {
   connectionId: null as string | null,
   metrics: null as Metrics | null,
   netSpeed: { rx: 0, tx: 0 },
+  sysInfo: null as SysInfo | null,
   cpuHist: [] as number[],
   lastSampleAt: 0,
   uptimeBase: { uptime: 0, ts: 0 },
@@ -208,6 +213,15 @@ export const useMonitor = create<MonitorState>((set, get) => ({
       nowTs: cached ? Date.now() : 0,
     });
     startPolling(connId, set, get);
+    // 静态系统信息（OS/内核/架构/CPU）：连接时取一次，之后复用缓存。
+    const cachedInfo = cachedSysInfo(connId);
+    if (cachedInfo) set({ sysInfo: cachedInfo });
+    void ensureSysInfo(connId).then((info) => {
+      if (!info || get().connectionId !== connId) return;
+      set({ sysInfo: info });
+      const snapshot = snapshotCache.get(connId);
+      if (snapshot) snapshotCache.set(connId, { ...snapshot, sysInfo: info });
+    });
   },
 
   prefetch: (connIds) => {

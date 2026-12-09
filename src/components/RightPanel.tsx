@@ -9,6 +9,7 @@ import { useMonitor, selectMonitorConnection, computeUptimeSec } from "../store/
 import { ipc } from "../lib/ipc";
 import { resBarColor, resTextColor } from "../lib/resColor";
 import { formatBytePair, formatBytes } from "../lib/formatBytes";
+import { extractCpuFreq } from "../lib/sysInfoCache";
 import { toast } from "../store/feedback";
 import { useT } from "../lib/i18n";
 import { loadSettings, saveSettings } from "../lib/settings";
@@ -191,6 +192,7 @@ export function RightPanel({ transfersOnly = false }: { transfersOnly?: boolean 
   // ---- 指标数据统一来自共享监控数据源（与「监控」模块同一份，单一轮询） ----
   const metrics = useMonitor((s) => s.metrics);
   const netSpeed = useMonitor((s) => s.netSpeed);
+  const sysInfo = useMonitor((s) => s.sysInfo);
   const cpuHist = useMonitor((s) => s.cpuHist);
   const lastSampleAt = useMonitor((s) => s.lastSampleAt);
   const uptimeBase = useMonitor((s) => s.uptimeBase);
@@ -245,6 +247,7 @@ export function RightPanel({ transfersOnly = false }: { transfersOnly?: boolean 
 
   const cpu = metrics ? Math.round(metrics.cpu) : 0;
   const memPct = metrics && metrics.memTotal > 0 ? Math.round((metrics.memUsed / metrics.memTotal) * 100) : 0;
+  const cpuFreq = sysInfo ? extractCpuFreq(sysInfo.cpuModel) : "";
   const disk = metrics ? Math.round(metrics.diskUsedPct) : 0;
   // 磁盘详情优先取根分区，其次第一个分区
   const rootDisk =
@@ -310,6 +313,11 @@ export function RightPanel({ transfersOnly = false }: { transfersOnly?: boolean 
               />
             </svg>
           )}
+          <div className="res-card__detail">
+            {sysInfo
+              ? `${sysInfo.cpuCores ? tr("stats.cores", { n: sysInfo.cpuCores }) : "-"}${cpuFreq ? " · " + cpuFreq : ""}`
+              : "--"}
+          </div>
         </div>
         <div className="ds-card">
           <div className="res-card__head">

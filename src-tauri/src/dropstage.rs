@@ -101,7 +101,12 @@ impl DropStage {
             .map_err(|e| format!("open staging file failed: {e}"))?;
         file.write_all(bytes)
             .await
-            .map_err(|e| format!("write staging file failed: {e}"))
+            .map_err(|e| format!("write staging file failed: {e}"))?;
+        // tokio 的 File 把写入交给后台阻塞线程，flush 会等待进行中的写完成；
+        // 否则 finish_file 后立即读取可能拿到截断内容。
+        file.flush()
+            .await
+            .map_err(|e| format!("flush staging file failed: {e}"))
     }
 
     fn finish_file(&self, file_id: &str) -> Result<String, String> {
@@ -268,5 +273,26 @@ mod tests {
         assert!(Path::new(&root).join("empty").is_dir());
         state.cleanup(&stage_id).unwrap();
         assert!(!Path::new(&root).exists());
+    }
+
+    #[test]
+    fn write_chunk_is_visible_before_returning() {
+        let (state, stage_id) = stage();
+        let root = state.end(&stage_id).unwrap();
+        let file_id = state.begin_file(&stage_id, "chunks.bin").unwrap();
+        let path = Path::new(&root).join("chunks.bin");
+        let mut expected = 0usize;
+        for index in 0..500u32 {
+            let chunk = format!("chunk-{index:04}\n").into_bytes();
+            tauri::async_runtime::block_on(state.write_chunk(&file_id, &chunk)).unwrap();
+            expected += chunk.len();
+            assert_eq!(
+                fs::metadata(&path).unwrap().len() as usize,
+                expected,
+                "chunk {index} not visible immediately after write_chunk returned"
+            );
+        }
+        state.finish_file(&file_id).unwrap();
+        state.cleanup(&stage_id).unwrap();
     }
 }
