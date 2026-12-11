@@ -329,6 +329,12 @@ a {
   color: var(--text-default);
 }
 
+/* WebView2/Edge 会在密码框内自带一个显示按钮，与自定义眼睛重复，隐藏原生按钮 */
+.ds-input:has(.ds-input__action) input[type="password"]::-ms-reveal,
+.ds-input:has(.ds-input__action) input[type="password"]::-ms-clear {
+  display: none;
+}
+
 .ds-input--block {
   width: 100%;
 }
