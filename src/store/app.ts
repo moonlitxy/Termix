@@ -221,12 +221,18 @@ export const useApp = create<AppState>((set, get) => ({
   openPalette: () => set({ paletteOpen: true }),
   closePalette: () => set({ paletteOpen: false }),
 
-  addTab: (tab) =>
+  addTab: (tab) => {
+    // 新标签页默认不展开传输队列，只保留右下角胶囊；分屏 pane 不改变当前状态。
+    if (!tab.hidden) {
+      saveSettings({ ...loadSettings(), transferWindowOpen: false });
+    }
     set((s) => ({
       tabs: [...s.tabs, tab],
       // 分屏 pane 标签不改变当前激活标签
       activeTabId: tab.hidden ? s.activeTabId : tab.id,
-    })),
+      ...(tab.hidden ? {} : { transferWindowOpen: false }),
+    }));
+  },
   setActiveTab: (id) => set({ activeTabId: id }),
   closeTab: (id) =>
     set((s) => {

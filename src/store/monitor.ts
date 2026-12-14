@@ -206,16 +206,17 @@ export const useMonitor = create<MonitorState>((set, get) => ({
       return;
     }
     const cached = snapshotCache.get(connId);
+    // 先取静态系统信息缓存，避免切换连接时先清空再回填造成“系统信息刷新”的闪烁。
+    const cachedInfo = cachedSysInfo(connId) ?? cached?.sysInfo ?? null;
     set({
       ...EMPTY,
       ...(cached ?? {}),
+      sysInfo: cachedInfo,
       connectionId: connId,
       nowTs: cached ? Date.now() : 0,
     });
     startPolling(connId, set, get);
     // 静态系统信息（OS/内核/架构/CPU）：连接时取一次，之后复用缓存。
-    const cachedInfo = cachedSysInfo(connId);
-    if (cachedInfo) set({ sysInfo: cachedInfo });
     void ensureSysInfo(connId).then((info) => {
       if (!info || get().connectionId !== connId) return;
       set({ sysInfo: info });

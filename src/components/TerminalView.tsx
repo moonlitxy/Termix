@@ -33,30 +33,37 @@ const connectingTabs = new Set<string>();
 
 const TERMINAL_THEME = {
   background: "#0c0c0c",
-  foreground: "#d2d7dd",
+  foreground: "#e6edf3",
   selectionForeground: "#ffffff",
-  cursor: "#3fb950",
+  cursor: "#56d364",
   cursorAccent: "#0c0c0c",
   selectionBackground: "rgba(88,166,255,0.32)",
   // 纯黑与背景同色时，ANSI black（TUI 里的暗色文字）会直接消失，
   // 抬到 #161b22 保留层次
   black: "#161b22",
-  red: "#f85149",
-  green: "#3fb950",
-  yellow: "#d29922",
-  blue: "#58a6ff",
-  magenta: "#bc8cff",
-  cyan: "#39c5cf",
-  white: "#d2d7dd",
-  brightBlack: "#6e7681",
-  brightRed: "#ff7b72",
-  brightGreen: "#56d364",
-  brightYellow: "#e3b341",
-  brightBlue: "#79c0ff",
+  red: "#ff7b72",
+  green: "#46d160",
+  yellow: "#e3b341",
+  blue: "#79c0ff",
+  magenta: "#d2a8ff",
+  cyan: "#56d4dd",
+  white: "#e6edf3",
+  brightBlack: "#8b949e",
+  brightRed: "#ffa198",
+  brightGreen: "#7ee787",
+  brightYellow: "#f2cc60",
+  brightBlue: "#a5d6ff",
   brightMagenta: "#d2a8ff",
-  brightCyan: "#56d4dd",
-  brightWhite: "#f0f6fc",
+  brightCyan: "#76e3ea",
+  brightWhite: "#ffffff",
 };
+
+// Windows 缺少 SF Mono/Menlo 时会回退到 Courier New，波浪号会偏上且笔画偏细；
+// 优先使用 JetBrains Mono / Cascadia，再退到系统自带的 Consolas。
+const TERMINAL_FONT_WINDOWS =
+  '"JetBrains Mono", "Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace';
+const TERMINAL_FONT_MAC =
+  '"JetBrains Mono", "SF Mono", Menlo, Monaco, monospace';
 
 // 与 VS Code 终端默认值一致：远端 LS_COLORS 常用深蓝（#0000EE，对比度仅 2.08:1），
 // 在深色底上几乎看不清。xterm 会按此下限自动提亮，保证文件名等输出可读。
@@ -115,12 +122,16 @@ export function TerminalView({ tab }: { tab: Tab }) {
     let resizeTimer: number | undefined;
     let prefs = loadSettings();
 
+    const windows = isWindowsPlatform();
     const terminal = new Terminal({
-      fontFamily: "JetBrains Mono, SF Mono, Menlo, monospace",
+      fontFamily: windows ? TERMINAL_FONT_WINDOWS : TERMINAL_FONT_MAC,
       fontSize: Math.max(11, prefs.fontSize - 1),
+      fontWeight: windows ? 600 : 500,
+      fontWeightBold: 700,
       lineHeight: 1.5,
       cursorBlink: true,
       cursorStyle: prefs.cursorStyle,
+      cursorInactiveStyle: "block",
       scrollback: prefs.scrollback,
       theme: TERMINAL_THEME,
       minimumContrastRatio: MINIMUM_CONTRAST_RATIO,
@@ -181,7 +192,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
       terminal.focus();
     };
     // 终端内复制/粘贴：macOS 只用 Cmd+C/V，Windows 只用 Ctrl+C/V（含 Ctrl+Shift+C/V）
-    const mac = !isWindowsPlatform();
+    const mac = !windows;
     terminal.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown") return true;
       const mod = mac ? event.metaKey : event.ctrlKey;

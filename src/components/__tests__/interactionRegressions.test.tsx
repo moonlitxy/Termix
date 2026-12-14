@@ -32,6 +32,12 @@ describe("命令历史与快捷命令交互回归", () => {
     expect(sftp).toContain("filterQuickSnippets");
     expect(sftp).toContain("currentGroupId");
   });
+
+  it("输入法确认候选词的 Enter 不会误发命令", () => {
+    const guard = "e.nativeEvent.isComposing || e.keyCode === 229";
+    expect(commandInput).toContain(guard);
+    expect(source("src/components/CommandPalette.tsx")).toContain(guard);
+  });
 });
 
 describe("终端右键与粘贴回归", () => {

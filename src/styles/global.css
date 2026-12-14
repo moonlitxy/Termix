@@ -2,6 +2,39 @@
    Termix — global styles (dark theme, references tokens.css)
    ========================================================================= */
 
+/* 内置 JetBrains Mono：避免 Windows 回退到 Courier New/Consolas 造成 ~ 偏上、笔画偏细 */
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/JetBrainsMono-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../assets/fonts/JetBrainsMono-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../assets/fonts/JetBrainsMono-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("../assets/fonts/JetBrainsMono-Bold.woff2") format("woff2");
+}
+
 /* reset */
 *,
 *::before,
@@ -15,6 +48,8 @@ html,
 body,
 #root {
   height: 100%;
+  /* 窗口为透明模式：四角圆角以外必须是透明的，不能由 body 铺满背景 */
+  background: transparent;
 }
 
 /* =========================================================================
@@ -44,7 +79,6 @@ body,
 }
 
 body {
-  background: var(--app-background);
   color: var(--text-default);
   font-family: var(--font-family-default);
   font-size: var(--body-base-font-size);
@@ -145,8 +179,14 @@ a {
   height: 100vh;
   min-width: 1024px;
   overflow: hidden;
-  background: transparent;
+  background: var(--app-background);
+  border-radius: 12px;
   isolation: isolate;
+}
+
+/* 最大化/全屏时贴合屏幕边缘，不再留圆角 */
+.app.is-maximized {
+  border-radius: 0;
 }
 
 .app__body {
@@ -3137,6 +3177,7 @@ button.sftp-head__cell {
   color: var(--text-default);
   font-size: var(--body-sm-font-size);
   line-height: 20px;
+  white-space: nowrap;
   text-align: left;
   cursor: pointer;
 }

@@ -234,6 +234,8 @@ export function CommandInput() {
   }, [snippetsOpen]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // 中文/日文输入法按 Enter 是确认候选词，不能当作发送命令
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter") {
       e.preventDefault();
       execute(value);

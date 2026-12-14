@@ -24,10 +24,10 @@ function installBrowserStubs() {
   const documentElement = {
     dataset: {} as Record<string, string>,
     style: {
-      colorScheme: "",
       setProperty,
     },
   };
+  const shell = { style: { colorScheme: "" } };
   const dispatchEvent = vi.fn();
   const matchMedia = vi.fn(() => ({
     matches: false,
@@ -37,8 +37,11 @@ function installBrowserStubs() {
 
   vi.stubGlobal("localStorage", localStorage);
   vi.stubGlobal("window", { dispatchEvent, matchMedia });
-  vi.stubGlobal("document", { documentElement });
-  return { values, setProperty, documentElement, dispatchEvent, matchMedia };
+  vi.stubGlobal("document", {
+    documentElement,
+    getElementById: (id: string) => (id === "root" ? shell : null),
+  });
+  return { values, setProperty, documentElement, shell, dispatchEvent, matchMedia };
 }
 
 describe("settings", () => {
@@ -83,14 +86,14 @@ describe("settings", () => {
   });
 
   it("应用浅色主题和字号变量", () => {
-    const { documentElement, setProperty } = installBrowserStubs();
+    const { documentElement, shell, setProperty } = installBrowserStubs();
     applyAppearance({
       ...DEFAULT_SETTINGS,
       theme: "light",
       fontSize: 15,
     });
     expect(documentElement.dataset.theme).toBe("light");
-    expect(documentElement.style.colorScheme).toBe("light");
+    expect(shell.style.colorScheme).toBe("light");
     expect(setProperty).toHaveBeenCalledWith(
       "--code-terminal-font-size",
       expect.stringContaining("14px")

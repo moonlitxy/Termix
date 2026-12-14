@@ -146,6 +146,8 @@ export function CommandPalette() {
               setSelected(0);
             }}
             onKeyDown={(e) => {
+              // 输入法确认候选词的 Enter 不触发命令执行
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Escape") {
                 e.preventDefault();
                 closePalette();

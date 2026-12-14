@@ -108,7 +108,11 @@ export function saveSettings(settings: Settings) {
 export function applyAppearance(settings: Settings = loadSettings()) {
   const root = document.documentElement;
   root.dataset.theme = settings.theme;
-  root.style.colorScheme = settings.theme;
+  // color-scheme 不能设在 <html> 上：WebView 会给透明画布铺上主题默认底色，
+  // 窗口四角的透明区域会变成不透明方块（切到浅色主题时最明显）。
+  // 放到应用容器上同样能让控件/滚动条跟随主题，但不影响画布。
+  const shell = document.getElementById("root");
+  if (shell) shell.style.colorScheme = settings.theme;
 
   const ui = (n: number) => `clamp(${n}px, calc(${n}px + 0.15vw), ${n + 4}px)`;
   root.style.setProperty("--body-xs-font-size", ui(settings.fontSize - 3));

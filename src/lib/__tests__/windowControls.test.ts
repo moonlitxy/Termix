@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   close: vi.fn(),
   startDragging: vi.fn(),
   isMaximized: vi.fn(),
+  onResized: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/window", () => ({
@@ -15,10 +16,11 @@ vi.mock("@tauri-apps/api/window", () => ({
     close: mocks.close,
     startDragging: mocks.startDragging,
     isMaximized: mocks.isMaximized,
+    onResized: mocks.onResized,
   }),
 }));
 
-import { isWindowsPlatform, windowControls } from "../windowControls";
+import { isWindowsPlatform, watchMaximized, windowControls } from "../windowControls";
 
 describe("isWindowsPlatform", () => {
   afterEach(() => {
@@ -70,5 +72,18 @@ describe("windowControls", () => {
     expect(mocks.close).toHaveBeenCalledTimes(1);
     expect(mocks.startDragging).toHaveBeenCalledTimes(1);
     expect(mocks.isMaximized).toHaveBeenCalledTimes(1);
+  });
+
+  it("watchMaximized 订阅尺寸变化、立即回报状态并可取消", async () => {
+    const unlisten = vi.fn();
+    mocks.onResized.mockResolvedValue(unlisten);
+    mocks.isMaximized.mockResolvedValue(true);
+    const seen: boolean[] = [];
+
+    const dispose = await watchMaximized((value) => seen.push(value));
+    expect(seen).toEqual([true]);
+
+    dispose();
+    expect(unlisten).toHaveBeenCalledTimes(1);
   });
 });

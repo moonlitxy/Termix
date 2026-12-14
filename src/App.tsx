@@ -12,6 +12,7 @@ import { t as translate, useT } from "./lib/i18n";
 import { useMonitor, selectMonitorConnection } from "./store/monitor";
 import { ensureSysInfo, retainSysInfo } from "./lib/sysInfoCache";
 import { retainServerIps } from "./lib/serverIpCache";
+import { watchMaximized } from "./lib/windowControls";
 import { ActivityRail } from "./components/ActivityRail";
 import { TitleBar } from "./components/TitleBar";
 import { SessionSidebar } from "./components/SessionSidebar";
@@ -129,9 +130,27 @@ export default function App() {
   const closePromptRef = useRef(false);
   const dragStateRef = useRef<{ startY: number; startRatio: number } | null>(null);
   const [panelResizing, setPanelResizing] = useState(false);
+  const [windowMaximized, setWindowMaximized] = useState(false);
   const [sftpRatio, setSftpRatio] = useState(() =>
     Math.min(0.8, Math.max(0.15, loadSettings().sftpPanelRatio || 0.4))
   );
+
+  // 窗口最大化/全屏时去掉圆角，避免四角露出透明缝隙。
+  useEffect(() => {
+    let dispose: (() => void) | undefined;
+    let cancelled = false;
+    void watchMaximized((value) => setWindowMaximized(value)).then(
+      (fn) => {
+        if (cancelled) fn();
+        else dispose = fn;
+      },
+      () => {}
+    );
+    return () => {
+      cancelled = true;
+      dispose?.();
+    };
+  }, []);
 
   const startSftpResize = (e: React.PointerEvent) => {
     if (sftpCollapsed || !stackRef.current) return;
@@ -300,20 +319,6 @@ export default function App() {
       unlistens.forEach((u) => u());
     };
   }, []);
-
-  // 新传输开始时自动展开右侧队列，避免用户看不到进度条；
-  // 每个任务只触发一次，用户随后手动收起不会被反复打开。
-  const autoOpenedTransfers = useRef(new Set<string>());
-  useEffect(() => {
-    const fresh = transfers.filter(
-      (task) => task.status === "running" && !autoOpenedTransfers.current.has(task.id)
-    );
-    if (fresh.length === 0) return;
-    fresh.forEach((task) => autoOpenedTransfers.current.add(task.id));
-    if (!useApp.getState().transferWindowOpen) {
-      useApp.getState().setTransferWindowOpen(true);
-    }
-  }, [transfers]);
 
   // 连接中断的传输在会话重连后自动续传（用户主动暂停的任务保持暂停）。
   const resumeAttempts = useRef<Record<string, number>>({});
@@ -669,7 +674,7 @@ export default function App() {
   };
 
   return (
-    <div className="app">
+    <div className={windowMaximized ? "app is-maximized" : "app"}>
       <div className="app__body">
         <TitleBar />
         <div className="app__main-row">
