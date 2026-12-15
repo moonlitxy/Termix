@@ -61,6 +61,20 @@ describe("终端右键与粘贴回归", () => {
     expect(terminal.match(/pastedTextExecutes\(text\)/g)).toHaveLength(2);
     expect(i18n).not.toContain("term.pasteMulti");
   });
+
+  it("右键菜单随字号自适应宽度并按窗口边界夹取且快捷键不换行", () => {
+    const css = source("src/styles/global.css");
+    expect(terminal).toContain(
+      "useClampedMenuPosition(ctxMenu, ctxMenuRef)"
+    );
+    expect(terminal).not.toContain("const menuW = 210");
+    expect(css).toMatch(
+      /\.terminal-view__ctx-menu \{[^}]*position: fixed;[^}]*width: max-content;[^}]*min-width: min\(210px, calc\(100vw - 16px\)\);[^}]*max-width: calc\(100vw - 16px\);/
+    );
+    expect(css).toMatch(
+      /\.terminal-view__ctx-shortcut \{[^}]*flex-shrink: 0;[^}]*white-space: nowrap;/
+    );
+  });
 });
 
 describe("传输悬浮按钮与空目录回归", () => {

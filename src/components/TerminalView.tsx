@@ -18,6 +18,7 @@ import { highlightPrompt } from "../lib/terminalPrompt";
 import { terminalRegistry } from "../lib/terminalRegistry";
 import { confirmDialog } from "../store/feedback";
 import { loadSettings, SETTINGS_CHANGE_EVENT } from "../lib/settings";
+import { useClampedMenuPosition } from "../lib/contextMenu";
 import { broadcastTargets } from "../lib/terminalBroadcast";
 import { scheduleRemoteCwdSync } from "../lib/shellCommand";
 import { extractCdFromLine } from "../lib/cdPath";
@@ -93,12 +94,14 @@ async function readClipboardText(): Promise<string> {
 export function TerminalView({ tab }: { tab: Tab }) {
   const tr = useT();
   const containerRef = useRef<HTMLDivElement>(null);
+  const ctxMenuRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const tabRef = useRef<Tab>(tab);
   const hasSelectionRef = useRef(false);
   const [retryKey, setRetryKey] = useState(0);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const ctxMenuPosition = useClampedMenuPosition(ctxMenu, ctxMenuRef);
   // 终端内搜索：浮层固定在终端右上角，不占用 SFTP 面板空间
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -305,18 +308,9 @@ export function TerminalView({ tab }: { tab: Tab }) {
     const onNativeContextMenu = (event: MouseEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      const rect = container.getBoundingClientRect();
-      const menuW = 210;
-      const menuH = 210;
       setCtxMenu({
-        x: Math.max(
-          4,
-          Math.min(event.clientX - rect.left, rect.width - menuW - 4)
-        ),
-        y: Math.max(
-          4,
-          Math.min(event.clientY - rect.top, rect.height - menuH - 4)
-        ),
+        x: event.clientX,
+        y: event.clientY,
       });
     };
     container.addEventListener("pointerdown", onContainerDown);
@@ -764,7 +758,11 @@ export function TerminalView({ tab }: { tab: Tab }) {
         >
           <div
             className="terminal-view__ctx-menu"
-            style={{ left: ctxMenu.x, top: ctxMenu.y }}
+            ref={ctxMenuRef}
+            style={{
+              left: ctxMenuPosition?.x ?? ctxMenu.x,
+              top: ctxMenuPosition?.y ?? ctxMenu.y,
+            }}
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -773,7 +771,9 @@ export function TerminalView({ tab }: { tab: Tab }) {
               disabled={!hasSelectionRef.current}
               onClick={handleCopy}
             >
-              <span>{tr("common.copy")}</span>
+              <span className="terminal-view__ctx-label">
+                {tr("common.copy")}
+              </span>
               <span className="terminal-view__ctx-shortcut">
                 {shortcutDisplayLabel(copyShortcutKey())}
               </span>
@@ -783,7 +783,9 @@ export function TerminalView({ tab }: { tab: Tab }) {
               className="terminal-view__ctx-item"
               onClick={handlePaste}
             >
-              <span>{tr("common.paste")}</span>
+              <span className="terminal-view__ctx-label">
+                {tr("common.paste")}
+              </span>
               <span className="terminal-view__ctx-shortcut">
                 {shortcutDisplayLabel(pasteShortcutKey())}
               </span>
@@ -794,7 +796,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
               className="terminal-view__ctx-item"
               onClick={handleFind}
             >
-              <span>查找</span>
+              <span className="terminal-view__ctx-label">查找</span>
               <span className="terminal-view__ctx-shortcut">
                 {shortcutDisplayLabel(appShortcutKey("F"))}
               </span>

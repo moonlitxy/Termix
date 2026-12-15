@@ -16,6 +16,13 @@ describe("clampMenuPosition", () => {
     });
   });
 
+  it("字号放大后的宽菜单按实际宽度收回", () => {
+    expect(clampMenuPosition(660, 120, 268, 160, 900, 600)).toEqual({
+      x: 624,
+      y: 120,
+    });
+  });
+
   it("菜单越过下边界时向上收回", () => {
     expect(clampMenuPosition(120, 700, 160, 200, 1200, 800)).toEqual({
       x: 120,

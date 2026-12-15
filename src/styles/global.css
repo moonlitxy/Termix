@@ -3155,8 +3155,10 @@ button.sftp-head__cell {
 }
 
 .terminal-view__ctx-menu {
-  position: absolute;
-  width: 210px;
+  position: fixed;
+  width: max-content;
+  min-width: min(210px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
   padding: 4px;
   background: var(--bg-base-tertiary);
   border: 1px solid var(--border-neutral-l2);
@@ -3182,7 +3184,14 @@ button.sftp-head__cell {
   cursor: pointer;
 }
 
+.terminal-view__ctx-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .terminal-view__ctx-shortcut {
+  flex-shrink: 0;
   color: var(--text-tertiary);
   font-family: var(--font-family-mono);
   font-size: var(--body-xs-font-size);
