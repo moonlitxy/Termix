@@ -8,6 +8,7 @@ import bar from "../assets/icons/bar.svg?raw";
 import bell from "../assets/icons/bell.svg?raw";
 import checkCircle from "../assets/icons/check-circle.svg?raw";
 import chevronDown from "../assets/icons/chevron-down.svg?raw";
+import chevronLeft from "../assets/icons/chevron-left.svg?raw";
 import chevronRight from "../assets/icons/chevron-right.svg?raw";
 import chevronUp from "../assets/icons/chevron-up.svg?raw";
 import clock from "../assets/icons/clock.svg?raw";
@@ -26,6 +27,7 @@ import infoCircle from "../assets/icons/info-circle.svg?raw";
 import key from "../assets/icons/key.svg?raw";
 import logo from "../assets/icons/logo.svg?raw";
 import moreH from "../assets/icons/more-h.svg?raw";
+import panelBottom from "../assets/icons/panel-bottom.svg?raw";
 import pause from "../assets/icons/pause.svg?raw";
 import play from "../assets/icons/play.svg?raw";
 import plug from "../assets/icons/plug.svg?raw";
@@ -36,6 +38,8 @@ import search from "../assets/icons/search.svg?raw";
 import send from "../assets/icons/send.svg?raw";
 import settings from "../assets/icons/settings.svg?raw";
 import sidebar from "../assets/icons/sidebar.svg?raw";
+import sidebarLeft from "../assets/icons/sidebar-left.svg?raw";
+import sidebarRight from "../assets/icons/sidebar-right.svg?raw";
 import sparkles from "../assets/icons/sparkles.svg?raw";
 import terminalSvg from "../assets/icons/terminal.svg?raw";
 import trash from "../assets/icons/trash.svg?raw";
@@ -60,6 +64,7 @@ const ICONS: Record<string, string> = {
   bell,
   "check-circle": checkCircle,
   "chevron-down": chevronDown,
+  "chevron-left": chevronLeft,
   "chevron-right": chevronRight,
   "chevron-up": chevronUp,
   clock,
@@ -78,6 +83,9 @@ const ICONS: Record<string, string> = {
   key,
   logo,
   "more-h": moreH,
+  "panel-bottom": panelBottom,
+  "panel-left": sidebarLeft,
+  "panel-right": sidebarRight,
   pause,
   play,
   plug,

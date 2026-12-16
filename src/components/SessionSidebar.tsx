@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { useApp, selectFilteredSessions, nextTabId } from "../store/app";
+import { activeSessionIdForTabs } from "../lib/tabs";
 import { ipc } from "../lib/ipc";
 import { useClampedMenuPosition } from "../lib/contextMenu";
 import { useT } from "../lib/i18n";
@@ -31,6 +32,7 @@ export function SessionSidebar() {
   const searchKeyword = useApp((s) => s.searchKeyword);
   const groups = useApp((s) => s.groups);
   const tabs = useApp((s) => s.tabs);
+  const activeTabId = useApp((s) => s.activeTabId);
   const openNewConnection = useApp((s) => s.openNewConnection);
   const addTab = useApp((s) => s.addTab);
   const loadSessions = useApp((s) => s.loadSessions);
@@ -86,6 +88,9 @@ export function SessionSidebar() {
     .slice()
     .sort((a, b) => (b.lastConnectedAt ?? 0) - (a.lastConnectedAt ?? 0))
     .slice(0, 2);
+  // 左侧选择条表示当前 SSH 标签所属连接；仅在没有任何活动标签时保留点击选中态。
+  const activeSessionId = activeSessionIdForTabs(tabs, activeTabId);
+  const selectedSessionId = activeSessionId ?? selectedId;
 
   // 导出会话（JSON 备份下载）
   const handleExport = async () => {
@@ -151,6 +156,7 @@ export function SessionSidebar() {
     }
   };
 
+  // 双击始终新建标签，不复用同一会话的已有标签。
   const openSession = (session: Session) => {
     setSelectedId(session.id);
     useApp.setState({ activity: "terminal" });
@@ -402,7 +408,7 @@ export function SessionSidebar() {
         className={
           "session-row" +
           (child ? " session-row--child" : "") +
-          (selectedId === s.id ? " is-active" : "") +
+          (selectedSessionId === s.id ? " is-active" : "") +
           (draggingSessionId === s.id ? " is-dragging" : "")
         }
         draggable
@@ -411,7 +417,7 @@ export function SessionSidebar() {
         onClick={() => handleClick(s)}
         role="button"
         tabIndex={0}
-        aria-current={selectedId === s.id ? "true" : undefined}
+        aria-current={selectedSessionId === s.id ? "true" : undefined}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();

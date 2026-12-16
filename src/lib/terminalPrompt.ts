@@ -22,9 +22,11 @@ const PROMPT_PATTERNS = [
 
 const RESET = "\u001b[0m";
 
-// 整段提示符统一用亮浅绿（#8ce99a），在 #0c0c0c 上对比度 13.3:1，
-// 用来区分"用户可输入"的区域，不再按段拆色。
+// 提示符主体用亮浅绿（#8ce99a），末尾 #/$ 用亮蓝（#79c0ff），
+// 与命令输出拉开颜色层次，同时保持提示符与命令的可见宽度不变。
 const PROMPT_COLOR = "\u001b[38;2;140;233;154m";
+const PROMPT_SYMBOL_COLOR = "\u001b[38;2;121;192;255m";
+const PROMPT_SYMBOL = /([#$])(\s?)$/;
 
 export function highlightPrompt(data: string): string {
   return data.replace(
@@ -32,7 +34,16 @@ export function highlightPrompt(data: string): string {
       `${BOUNDARY}(${IGNORABLE})([ \\t]*(?:${PROMPT_PATTERNS.join("|")}))`,
       "g"
     ),
-    (_match, boundary: string, noise: string, prompt: string) =>
-      `${boundary}${noise}${PROMPT_COLOR}${prompt}${RESET}`
+    (_match, boundary: string, noise: string, prompt: string) => {
+      const symbol = PROMPT_SYMBOL.exec(prompt);
+      if (!symbol || symbol.index === 0) {
+        return `${boundary}${noise}${PROMPT_COLOR}${prompt}${RESET}`;
+      }
+      const body = prompt.slice(0, symbol.index);
+      return (
+        `${boundary}${noise}${PROMPT_COLOR}${body}` +
+        `${PROMPT_SYMBOL_COLOR}${symbol[1]}${RESET}${symbol[2]}`
+      );
+    }
   );
 }

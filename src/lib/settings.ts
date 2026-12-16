@@ -4,6 +4,7 @@
 import type { Lang } from "./i18n";
 
 export type FontFamilyId = "system" | "pingfang" | "sourceHan" | "wenkai" | "song" | "mono";
+export type SftpPanelPosition = "left" | "bottom" | "right";
 
 export const FONT_FAMILIES: { id: FontFamilyId; labelKey: string }[] = [
   { id: "system", labelKey: "st.font.system" },
@@ -37,7 +38,9 @@ export interface Settings {
   cursorStyle: "block" | "underline" | "bar";
   scrollback: number;
   monitorInterval: number; // 监控刷新间隔（毫秒）
-  sftpPanelRatio: number; // 文件面板占工作区高度的比例（0-1）
+  sftpPanelPosition: SftpPanelPosition; // 文件面板停靠位置
+  sftpPanelRatio: number; // 底部停靠时文件面板占工作区高度的比例（0-1）
+  sftpPanelSideRatio: number; // 左右停靠时文件面板占工作区宽度的比例（0-1）
   rightPanelExpanded: boolean;
   /** 悬浮传输窗口是否展开（用户手动开关的持久偏好） */
   transferWindowOpen: boolean;
@@ -71,7 +74,9 @@ export const DEFAULT_SETTINGS: Settings = {
   cursorStyle: "block",
   scrollback: 5000,
   monitorInterval: 2000,
+  sftpPanelPosition: "bottom",
   sftpPanelRatio: 0.4,
+  sftpPanelSideRatio: 0.28,
   rightPanelExpanded: false,
   transferWindowOpen: false,
   commandInputDefaultOpen: false,
@@ -93,7 +98,11 @@ export function loadSettings(): Settings {
     const parsed = JSON.parse(raw) as Partial<Settings> & { theme?: string };
     // 旧版本曾提供「跟随系统」；为保证默认深色，迁移为明确深色。
     const theme: Settings["theme"] = parsed.theme === "light" ? "light" : "dark";
-    return { ...DEFAULT_SETTINGS, ...parsed, theme };
+    const sftpPanelPosition: SftpPanelPosition =
+      parsed.sftpPanelPosition === "left" || parsed.sftpPanelPosition === "right"
+        ? parsed.sftpPanelPosition
+        : "bottom";
+    return { ...DEFAULT_SETTINGS, ...parsed, theme, sftpPanelPosition };
   } catch {
     return DEFAULT_SETTINGS;
   }

@@ -5,7 +5,7 @@ import { useApp, nextTabId } from "../store/app";
 import { ipc } from "../lib/ipc";
 import { useClampedMenuPosition } from "../lib/contextMenu";
 import { promptDialog } from "../store/feedback";
-import { createSplitTab } from "../lib/tabs";
+import { createSplitTab, type TabDropPosition } from "../lib/tabs";
 import { useT } from "../lib/i18n";
 import { connButtonClass, toConnVisual } from "../lib/connectionStatus";
 import { appShortcutKey } from "../lib/shortcuts";
@@ -22,6 +22,7 @@ export function EditorTabs() {
   const tabs = useApp((s) => s.tabs);
   const activeTabId = useApp((s) => s.activeTabId);
   const setActiveTab = useApp((s) => s.setActiveTab);
+  const moveTab = useApp((s) => s.moveTab);
   const closeTab = useApp((s) => s.closeTab);
   const addTab = useApp((s) => s.addTab);
   const updateTab = useApp((s) => s.updateTab);
@@ -39,6 +40,14 @@ export function EditorTabs() {
   const menuRef = useRef<HTMLDivElement>(null);
   const menuReturnRef = useRef<HTMLElement | null>(null);
   const menuPosition = useClampedMenuPosition(ctx, menuRef);
+  const tabsBarRef = useRef<HTMLDivElement>(null);
+  const tabDragCleanupRef = useRef<(() => void) | null>(null);
+  const suppressTabClickRef = useRef(false);
+  const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    tabId: string;
+    position: TabDropPosition;
+  } | null>(null);
 
   const groupNameById = useMemo(
     () => new Map(groups.map((group) => [group.id, group.name])),
@@ -241,6 +250,130 @@ export function EditorTabs() {
     await destroyAndClose(tabId);
   };
 
+  const beginTabDrag = (e: React.PointerEvent<HTMLDivElement>, tabId: string) => {
+    if (e.button !== 0) return;
+    if ((e.target as Element).closest(".ds-editortab__close")) return;
+    tabDragCleanupRef.current?.();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const tabsBar = e.currentTarget.closest<HTMLElement>(".editor-tabs");
+    let started = false;
+    let drop: { tabId: string; position: TabDropPosition } | null = null;
+
+    function findDrop(clientX: number, clientY: number) {
+      if (!tabsBar) return null;
+      const barRect = tabsBar.getBoundingClientRect();
+      if (clientY < barRect.top - 12 || clientY > barRect.bottom + 12) return null;
+      const items = Array.from(
+        tabsBar.querySelectorAll<HTMLElement>(".ds-editortab[data-tab-id]")
+      ).filter((el) => el.dataset.tabId !== tabId);
+      if (items.length === 0) return null;
+      for (const el of items) {
+        const rect = el.getBoundingClientRect();
+        if (clientX < rect.left + rect.width / 2) {
+          return {
+            tabId: el.dataset.tabId!,
+            position: "before" as TabDropPosition,
+          };
+        }
+      }
+      const last = items[items.length - 1];
+      return {
+        tabId: last.dataset.tabId!,
+        position: "after" as TabDropPosition,
+      };
+    }
+
+    function cleanup() {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("blur", onCancel);
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      tabDragCleanupRef.current = null;
+      setDraggingTabId(null);
+      setDropTarget(null);
+      if (started) {
+        window.setTimeout(() => {
+          suppressTabClickRef.current = false;
+        }, 0);
+      }
+    }
+
+    function finish(commit: boolean) {
+      if (started && commit && drop) {
+        moveTab(tabId, drop.tabId, drop.position);
+      }
+      cleanup();
+    }
+
+    function onMove(ev: PointerEvent) {
+      if (!started) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+        started = true;
+        suppressTabClickRef.current = true;
+        setActiveTab(tabId);
+        setDraggingTabId(tabId);
+        document.body.style.cursor = "grabbing";
+        document.body.style.userSelect = "none";
+      }
+      ev.preventDefault();
+      const next = findDrop(ev.clientX, ev.clientY);
+      if (next?.tabId !== drop?.tabId || next?.position !== drop?.position) {
+        drop = next;
+        setDropTarget(next);
+      }
+    }
+
+    function onUp() {
+      finish(true);
+    }
+
+    function onCancel() {
+      finish(false);
+    }
+
+    function onKeyDown(ev: KeyboardEvent) {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      finish(false);
+    }
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("blur", onCancel);
+    document.addEventListener("keydown", onKeyDown);
+    tabDragCleanupRef.current = cleanup;
+  };
+
+  useEffect(() => () => tabDragCleanupRef.current?.(), []);
+
+  const visibleTabCount = tabs.reduce(
+    (count, tab) => count + (tab.hidden ? 0 : 1),
+    0
+  );
+
+  // 新开或切换标签后确保当前标签在可视区域内，避免标签较多时新标签落在视野外。
+  useEffect(() => {
+    const bar = tabsBarRef.current;
+    if (!bar || !activeTabId) return;
+    const activeEl = Array.from(
+      bar.querySelectorAll<HTMLElement>(".ds-editortab[data-tab-id]")
+    ).find((el) => el.dataset.tabId === activeTabId);
+    if (!activeEl) return;
+    const barRect = bar.getBoundingClientRect();
+    const tabRect = activeEl.getBoundingClientRect();
+    if (tabRect.left < barRect.left) {
+      bar.scrollLeft -= barRect.left - tabRect.left + 8;
+    } else if (tabRect.right > barRect.right) {
+      bar.scrollLeft += tabRect.right - barRect.right + 8;
+    }
+  }, [activeTabId, visibleTabCount]);
+
   const activeTab = tabs.find((t) => t.id === activeTabId && !t.hidden);
 
   const toggleConnection = async () => {
@@ -293,12 +426,24 @@ export function EditorTabs() {
   );
 
   return (
-    <div className="editor-tabs">
+    <div className="editor-tabs" ref={tabsBarRef}>
       {tabs.filter((t) => !t.hidden).map((tab) => (
         <div
           key={tab.id}
-          className={"ds-editortab" + (tab.id === activeTabId ? " is-active" : "")}
-          onClick={() => setActiveTab(tab.id)}
+          data-tab-id={tab.id}
+          className={
+            "ds-editortab" +
+            (tab.id === activeTabId ? " is-active" : "") +
+            (tab.id === draggingTabId ? " is-dragging" : "") +
+            (dropTarget?.tabId === tab.id
+              ? " is-drop-" + dropTarget.position
+              : "")
+          }
+          onPointerDown={(e) => beginTabDrag(e, tab.id)}
+          onClick={() => {
+            if (suppressTabClickRef.current) return;
+            setActiveTab(tab.id);
+          }}
           role="button"
           tabIndex={0}
           aria-current={tab.id === activeTabId ? "true" : undefined}

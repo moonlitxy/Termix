@@ -71,15 +71,20 @@ export function UpdateDialog() {
         </div>
 
         <div className="dialog__field upd-versions">
-          <span className="upd-versions__badge">{info.currentVersion}</span>
+          <span className="upd-versions__badge">v{info.currentVersion}</span>
           <span className="upd-versions__arrow">
             <Icon name="arrow-right-to-line" size={14} />
           </span>
-          <span className="upd-versions__badge upd-versions__badge--new">{info.latestVersion}</span>
+          <span className="upd-versions__badge upd-versions__badge--new">
+            v{info.latestVersion}
+          </span>
         </div>
 
         <div className="dialog__field">
-          <div className="upd-source">{t(source.key, source.vars)}</div>
+          <div className="upd-source">
+            <span className="upd-source__label">{t("update.source")}</span>
+            <span>{t(source.key, source.vars)}</span>
+          </div>
         </div>
 
         {info.assetUrl && !info.assetDigest && (

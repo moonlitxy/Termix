@@ -10,7 +10,12 @@ import type {
   TransferTask,
 } from "../types";
 import { ipc } from "../lib/ipc";
-import { loadSettings, saveSettings } from "../lib/settings";
+import { reorderMainTabs, type TabDropPosition } from "../lib/tabs";
+import {
+  loadSettings,
+  saveSettings,
+  type SftpPanelPosition,
+} from "../lib/settings";
 import { setBoundedTimestampCache } from "../lib/boundedCache";
 import { switchRemotePath } from "../lib/remotePath";
 import {
@@ -66,8 +71,11 @@ interface AppState {
   remoteCache: Record<string, RemoteCacheValue & { ts: number }>;
   /** SFTP 面板收起状态：收起后仅保留工具栏条 */
   sftpCollapsed: boolean;
+  sftpPanelPosition: SftpPanelPosition;
   /** 左侧会话/监控面板收起状态 */
   sidebarCollapsed: boolean;
+  /** 进入 SFTP 左侧停靠前侧栏是否展开；用于离开左侧时恢复 */
+  sidebarBeforeSftpLeft: boolean | null;
   /** 右侧资源面板展开状态：收起时仅保留迷你指标条 */
   rightPanelExpanded: boolean;
   /** 悬浮传输窗口是否展开 */
@@ -93,6 +101,7 @@ interface AppState {
 
   addTab: (tab: Tab) => void;
   setActiveTab: (id: string) => void;
+  moveTab: (id: string, targetId: string, position: TabDropPosition) => void;
   closeTab: (id: string) => void;
   updateTab: (id: string, patch: Partial<Tab>) => void;
 
@@ -117,6 +126,7 @@ interface AppState {
   invalidateRemoteCache: () => void;
   /** 切换 SFTP 面板收起/展开状态 */
   toggleSftpCollapsed: () => void;
+  setSftpPanelPosition: (position: SftpPanelPosition) => void;
   /** 切换左侧会话/监控面板收起/展开状态 */
   toggleSidebarCollapsed: () => void;
   setRightPanelExpanded: (open: boolean) => void;
@@ -189,9 +199,13 @@ export const useApp = create<AppState>((set, get) => ({
   remoteLoading: false,
   remoteError: null,
   remoteCache: {},
-  sftpCollapsed: false,
+  sftpCollapsed:
+    typeof window === "undefined" ? false : loadSettings().sftpCollapsed,
+  sftpPanelPosition:
+    typeof window === "undefined" ? "bottom" : loadSettings().sftpPanelPosition,
   sidebarCollapsed:
     typeof window === "undefined" ? false : loadSettings().sidebarCollapsed,
+  sidebarBeforeSftpLeft: null,
   rightPanelExpanded: false,
   transferWindowOpen: false,
   commandInputOpen: false,
@@ -234,6 +248,11 @@ export const useApp = create<AppState>((set, get) => ({
     }));
   },
   setActiveTab: (id) => set({ activeTabId: id }),
+  moveTab: (id, targetId, position) => {
+    const current = get().tabs;
+    const next = reorderMainTabs(current, id, targetId, position);
+    if (next !== current) set({ tabs: next });
+  },
   closeTab: (id) =>
     set((s) => {
       // 关闭标签时级联关闭其分屏 pane 标签
@@ -543,11 +562,39 @@ export const useApp = create<AppState>((set, get) => ({
       saveSettings({ ...loadSettings(), sftpCollapsed: next });
       return { sftpCollapsed: next };
     }),
+  setSftpPanelPosition: (position) =>
+    set((s) => {
+      const enteringLeft =
+        position === "left" && s.sftpPanelPosition !== "left";
+      const leavingLeft =
+        position !== "left" && s.sftpPanelPosition === "left";
+      let sidebarCollapsed = s.sidebarCollapsed;
+      let sidebarBeforeSftpLeft = s.sidebarBeforeSftpLeft;
+      if (enteringLeft) {
+        sidebarBeforeSftpLeft = !s.sidebarCollapsed;
+        sidebarCollapsed = true;
+      } else if (leavingLeft) {
+        if (s.sidebarBeforeSftpLeft) sidebarCollapsed = false;
+        sidebarBeforeSftpLeft = null;
+      }
+      saveSettings({
+        ...loadSettings(),
+        sftpPanelPosition: position,
+        sftpCollapsed: false,
+        sidebarCollapsed,
+      });
+      return {
+        sftpPanelPosition: position,
+        sftpCollapsed: false,
+        sidebarCollapsed,
+        sidebarBeforeSftpLeft,
+      };
+    }),
   toggleSidebarCollapsed: () =>
     set((s) => {
       const next = !s.sidebarCollapsed;
       saveSettings({ ...loadSettings(), sidebarCollapsed: next });
-      return { sidebarCollapsed: next };
+      return { sidebarCollapsed: next, sidebarBeforeSftpLeft: null };
     }),
   setRightPanelExpanded: (open) => set({ rightPanelExpanded: open }),
   setTransferWindowOpen: (open) => set({ transferWindowOpen: open }),

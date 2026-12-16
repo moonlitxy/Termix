@@ -30,15 +30,15 @@ interface Category {
   id: "general" | "terminal" | "security" | "monitor" | "update";
   labelKey: string;
   icon: string;
-  desc: string;
+  descKey: string;
 }
 
 const CATEGORIES: Category[] = [
-  { id: "general", labelKey: "st.cat.general", icon: "settings", desc: "基础外观、界面语言与偏好交互设置" },
-  { id: "terminal", labelKey: "st.cat.terminal", icon: "terminal", desc: "终端外观、光标样式与滚动缓冲区" },
-  { id: "security", labelKey: "st.cat.security", icon: "key", desc: "主密码保护、目录路径与快照备份" },
-  { id: "monitor", labelKey: "st.cat.monitor", icon: "bar", desc: "系统性能与资源指标刷新频率" },
-  { id: "update", labelKey: "st.cat.updates", icon: "download", desc: "版本检查、镜像加速与网络代理设置" },
+  { id: "general", labelKey: "st.cat.general", icon: "settings", descKey: "st.cat.generalDesc" },
+  { id: "terminal", labelKey: "st.cat.terminal", icon: "terminal", descKey: "st.cat.terminalDesc" },
+  { id: "security", labelKey: "st.cat.security", icon: "key", descKey: "st.cat.securityDesc" },
+  { id: "monitor", labelKey: "st.cat.monitor", icon: "bar", descKey: "st.cat.monitorDesc" },
+  { id: "update", labelKey: "st.cat.updates", icon: "download", descKey: "st.cat.updatesDesc" },
 ];
 
 const PENDING_DATA_DIR_KEY = "termix.pendingDataDir";
@@ -167,7 +167,11 @@ export function SettingsView() {
   // ---- 软件更新 ----
   const checking = useUpdate((s) => s.checking);
   const updateInfo = useUpdate((s) => s.info);
-  const [updateMsg, setUpdateMsg] = useState<string | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<{
+    text: string;
+    detail?: string;
+    tone: "info" | "success" | "error";
+  } | null>(null);
   const updateEndpoint = describeUpdateEndpoint(settings);
   const latestSource = updateInfo ? describeUpdateSource(updateInfo.source) : null;
 
@@ -180,38 +184,59 @@ export function SettingsView() {
   }, [tab, updateInfo]);
 
   const handleCheckUpdate = async () => {
-    setUpdateMsg(null);
+    setUpdateStatus(null);
     const info = await useUpdate.getState().check();
     if (!info) {
-      setUpdateMsg(useUpdate.getState().error ?? t("st.updateCheckFailed"));
+      const error = useUpdate.getState().error;
+      setUpdateStatus({
+        text: t("st.updateCheckFailed"),
+        detail: error || undefined,
+        tone: "error",
+      });
       return;
     }
     if (info.hasUpdate) {
-      setUpdateMsg(t("st.updateFound", { v: info.latestVersion }));
+      setUpdateStatus({
+        text: t("st.updateFound", { v: info.latestVersion }),
+        tone: "success",
+      });
       useUpdate.getState().openDialog();
     } else {
-      setUpdateMsg(t("st.updateLatestShort"));
+      setUpdateStatus({
+        text: t("st.updateLatest", { v: info.currentVersion }),
+        tone: "success",
+      });
     }
   };
 
   // ---- 更新源：用当前表单值直测连通性（不经过保存也能验证） ----
   // 表单修改即自动保存，此处直接用当前表单值测试
   const handleTestUpdateEndpoint = async () => {
-    setUpdateMsg(null);
+    setUpdateStatus(null);
     const r = resolveUpdateEndpoint(settings);
     if ("error" in r) {
-      setUpdateMsg(t("st.configInvalid", { e: r.error }));
+      setUpdateStatus({
+        text: t("st.configInvalid", { e: r.error }),
+        tone: "error",
+      });
       return;
     }
-    setUpdateMsg(t("st.testing"));
+    setUpdateStatus({ text: t("st.testing"), tone: "info" });
     try {
       const info = await ipc.checkUpdate(r.mirror || null, r.proxy || null);
       const src = describeUpdateSource(info.source);
-      setUpdateMsg(
-        t("st.testOkVia", { src: t(src.key, src.vars), v: info.latestVersion })
-      );
+      setUpdateStatus({
+        text: t("st.testOkVia", {
+          src: t(src.key, src.vars),
+          v: info.latestVersion,
+        }),
+        tone: "success",
+      });
     } catch (e) {
-      setUpdateMsg(t("st.testFailed", { e: String(e) }));
+      setUpdateStatus({
+        text: t("st.testFailed", { e: String(e) }),
+        tone: "error",
+      });
     }
   };
 
@@ -348,7 +373,7 @@ export function SettingsView() {
     return CATEGORIES.filter(
       (c) =>
         t(c.labelKey).toLowerCase().includes(q) ||
-        c.desc.toLowerCase().includes(q)
+        t(c.descKey).toLowerCase().includes(q)
     );
   }, [searchQuery, t]);
 
@@ -394,7 +419,7 @@ export function SettingsView() {
         <div className="st-main__head">
           <div className="st-main__head-info">
             <h2 className="st-main__title">{t(currentCat.labelKey)}</h2>
-            <p className="st-main__desc">{currentCat.desc}</p>
+            <p className="st-main__desc">{t(currentCat.descKey)}</p>
           </div>
           <button
             className="ds-btn ds-btn--tertiary ds-btn--icon st-main__close"
@@ -794,7 +819,6 @@ export function SettingsView() {
               <div className="st-update-version-block">
                 <span className="st-update-version-label">{t("st.currentVersion")}</span>
                 <span className="st-update-version">v{__TERMIX_VERSION__}</span>
-                {updateMsg && <span className="st-update-status">{updateMsg}</span>}
               </div>
               <div className="st-actions">
                 <button
@@ -818,11 +842,42 @@ export function SettingsView() {
               </div>
             </div>
 
+            {updateStatus && (
+              <div
+                className={
+                  "st-update-notice st-update-notice--" + updateStatus.tone
+                }
+                role="status"
+              >
+                <Icon
+                  name={
+                    updateStatus.tone === "error"
+                      ? "alert-circle"
+                      : updateStatus.tone === "success"
+                        ? "check-circle"
+                        : "info-circle"
+                  }
+                  size={14}
+                />
+                <div className="st-update-notice__body">
+                  <span>{updateStatus.text}</span>
+                  {updateStatus.detail && (
+                    <span className="st-update-notice__detail">
+                      {updateStatus.detail}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="st-update-body">
               <section className="st-update-pane">
               <div className="st-update-panel__head">
                 <span className="st-update-panel__title">{t("st.updateMode")}</span>
-                <span className="st-kbd st-update-channel">
+                <span
+                  className="st-kbd st-update-channel"
+                  title={t(updateEndpoint.key, updateEndpoint.vars)}
+                >
                   {t(updateEndpoint.key, updateEndpoint.vars)}
                 </span>
               </div>
@@ -905,7 +960,7 @@ export function SettingsView() {
               </div>
               {settings.updateMode === "mirror" && settings.updateMirror === CUSTOM_MIRROR_ID && (
                 <div className="st-field st-field--wide">
-                  <label>自定义镜像地址</label>
+                  <label>{t("st.mirrorCustomUrl")}</label>
                   <div className="st-field__control">
                     <input
                       className="ds-input"

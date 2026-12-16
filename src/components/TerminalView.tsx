@@ -98,6 +98,9 @@ export function TerminalView({ tab }: { tab: Tab }) {
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const tabRef = useRef<Tab>(tab);
+  const activeShellIdRef = useRef<string | null>(tab.shellId ?? null);
+  const connectRef = useRef<(() => void) | null>(null);
+  const reconnectMountedRef = useRef(false);
   const hasSelectionRef = useRef(false);
   const [retryKey, setRetryKey] = useState(0);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
@@ -109,11 +112,12 @@ export function TerminalView({ tab }: { tab: Tab }) {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const updateTab = useApp((s) => s.updateTab);
-  // 重连请求计数：标题栏重连按钮触发后递增，驱动终端重建连接
+  // 重连请求计数：标题栏/命令栏重连按钮触发后递增，仅重建 SSH 连接并保留终端历史
   const reconnectNonce = useApp((s) => s.reconnectNonce[tab.id] ?? 0);
 
   // 始终保持 tabRef 指向最新的 tab
   tabRef.current = tab;
+  activeShellIdRef.current = tab.shellId ?? null;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -132,6 +136,9 @@ export function TerminalView({ tab }: { tab: Tab }) {
       fontWeight: windows ? 600 : 500,
       fontWeightBold: 700,
       lineHeight: 1.5,
+      // JetBrains Mono 下 "]#" 两个紧邻字形会贴合；xterm 按设备像素取整，
+      // 需 1.5px 才能在 Retina 屏上仍留出约 1px 的可见间隙。
+      letterSpacing: 1.5,
       cursorBlink: true,
       cursorStyle: prefs.cursorStyle,
       cursorInactiveStyle: "block",
@@ -241,18 +248,22 @@ export function TerminalView({ tab }: { tab: Tab }) {
 
     // 订阅连接状态：被动断开后不自动重连，等待用户手动重连
     onConnectionStatus((e) => {
-      if (e.tabId === tab.id && e.status === "closed" && !cancelled) {
-        // 先落盘缓冲输出，保证提示符等残留内容出现在断开提示之前
-        flushOutput();
-        if (tabRef.current.status !== "disconnected") {
-          terminal.write(`\r\n\x1b[33m${tr("term.disconnectedHint")}\x1b[0m\r\n`);
-        }
-        updateTab(tab.id, {
-          status: "disconnected",
-          connectionId: undefined,
-          shellId: undefined,
-        });
+      if (e.tabId !== tab.id || e.status !== "closed" || cancelled) return;
+      // 忽略旧 shell 延迟到达的关闭事件，避免重连后的新连接被误标为断开。
+      if (!activeShellIdRef.current || e.shellId !== activeShellIdRef.current) {
+        return;
       }
+      activeShellIdRef.current = null;
+      // 先落盘缓冲输出，保证提示符等残留内容出现在断开提示之前
+      flushOutput();
+      if (tabRef.current.status !== "disconnected") {
+        terminal.write(`\r\n\x1b[33m${tr("term.disconnectedHint")}\x1b[0m\r\n`);
+      }
+      updateTab(tab.id, {
+        status: "disconnected",
+        connectionId: undefined,
+        shellId: undefined,
+      });
     }).then((un) => {
       if (cancelled) un();
       else unlisteners.push(un);
@@ -388,6 +399,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
       if (current.connectionId) return;
       if (connectingTabs.has(tab.id)) return;
       connectingTabs.add(tab.id);
+      updateTab(tab.id, { status: "connecting", error: undefined });
       terminal.write("Connecting to host...\r\n");
       try {
         const { connectionId: connId, shellId } = await ipc.sessionConnectTerminal(
@@ -410,6 +422,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
           shellId,
           status: "connected",
         });
+        activeShellIdRef.current = shellId;
         void useApp.getState().loadSessions();
       } catch (e) {
         if (cancelled) return;
@@ -496,10 +509,12 @@ export function TerminalView({ tab }: { tab: Tab }) {
         connectingTabs.delete(tab.id);
       }
     };
+    connectRef.current = connect;
     void connect();
 
     return () => {
       cancelled = true;
+      connectRef.current = null;
       dataDisp.dispose();
       container.removeEventListener("pointerdown", onContainerDown);
       container.removeEventListener("focusin", onContainerFocusIn);
@@ -522,7 +537,16 @@ export function TerminalView({ tab }: { tab: Tab }) {
       terminalRegistry.remove(tab.id);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab.id, retryKey, reconnectNonce]);
+  }, [tab.id]);
+
+  // 重连/重试只重新建立 SSH 连接，不重建 xterm，从而保留断线前的滚动历史。
+  useEffect(() => {
+    if (!reconnectMountedRef.current) {
+      reconnectMountedRef.current = true;
+      return;
+    }
+    connectRef.current?.();
+  }, [retryKey, reconnectNonce]);
 
   // 搜索入口：只由当前聚焦/激活的终端响应，避免多标签同时弹出
   useEffect(() => {
@@ -551,7 +575,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
       setSearchResult({ index: e.resultIndex, count: e.resultCount })
     );
     return () => sub.dispose();
-  }, [tab.id, retryKey, reconnectNonce]);
+  }, [tab.id]);
 
   const handleRetry = () => {
     updateTab(tab.id, {

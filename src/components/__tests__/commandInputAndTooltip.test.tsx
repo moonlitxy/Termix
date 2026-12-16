@@ -138,7 +138,7 @@ describe("GlobalTooltip 与 CommandInput 交互回归", () => {
     expect(cssSrc).toContain(
       "grid-template-columns: minmax(38px, max-content) minmax(0, 1fr);"
     );
-    expect(cssSrc).toContain("padding: 0 0 0 4px;");
+    expect(cssSrc).toContain("padding: 0 10px 0 4px;");
     expect(cssSrc).toContain(".sftp-pathbar {\n  gap: 4px;\n  margin: 0;\n}");
   });
 

@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
 import { useApp, joinPath } from "../store/app";
 import { ipc, onTransferProgress, HISTORY_CHANGED_EVENT } from "../lib/ipc";
@@ -198,6 +199,27 @@ interface QuickCmdEditing {
   values: Record<string, string>;
 }
 
+const SFTP_DOCK_OPTIONS = [
+  {
+    id: "left",
+    icon: "panel-left",
+    labelKey: "sftp.dockLeft",
+    titleKey: "sftp.dockLeftTitle",
+  },
+  {
+    id: "bottom",
+    icon: "panel-bottom",
+    labelKey: "sftp.dockBottom",
+    titleKey: "sftp.dockBottomTitle",
+  },
+  {
+    id: "right",
+    icon: "panel-right",
+    labelKey: "sftp.dockRight",
+    titleKey: "sftp.dockRightTitle",
+  },
+] as const;
+
 export function SftpView() {
   const tr = useT();
   const sftpContext = useApp((s) => s.sftpContext);
@@ -209,6 +231,8 @@ export function SftpView() {
   const sessions = useApp((s) => s.sessions);
   const activeTabId = useApp((s) => s.activeTabId);
   const sftpCollapsed = useApp((s) => s.sftpCollapsed);
+  const sftpPanelPosition = useApp((s) => s.sftpPanelPosition);
+  const setSftpPanelPosition = useApp((s) => s.setSftpPanelPosition);
   const toggleSftpCollapsed = useApp((s) => s.toggleSftpCollapsed);
 
   const [remoteDraft, setRemoteDraft] = useState(remotePath);
@@ -219,6 +243,9 @@ export function SftpView() {
   const filterRef = useRef<HTMLInputElement>(null);
   const [dropHover, setDropHover] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const [dockMenu, setDockMenu] = useState<{ x: number; y: number } | null>(null);
+  const dockMenuRef = useRef<HTMLDivElement>(null);
+  const dockMenuPos = useClampedMenuPosition(dockMenu, dockMenuRef);
   // 系统拖入文件会先暂存到临时目录；上传任务结束后按 stage 清理。
   const stagedTaskStageRef = useRef(new Map<string, string>());
   const stagedPendingRef = useRef(new Map<string, number>());
@@ -254,9 +281,20 @@ export function SftpView() {
   const newMenuRef = useRef<HTMLDivElement>(null);
   // 列宽：未手动调整时按内容自适应
   const [colWidths, setColWidths] = useState<Record<ColKey, number> | null>(null);
+  const [manualCols, setManualCols] = useState(false);
   const customized = useRef(false);
+  const suppressSortClickRef = useRef(false);
 
   const [localOpen, setLocalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!dockMenu) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDockMenu(null);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [dockMenu]);
 
   // 快捷命令（原工具栏合并）
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -1138,23 +1176,68 @@ export function SftpView() {
   const startResize = (e: React.PointerEvent, col: ColKey) => {
     e.preventDefault();
     e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    const head = target.closest<HTMLElement>(".sftp-head");
+    const renderedNameWidth = head
+      ?.querySelector<HTMLElement>(".sftp-head__cell")
+      ?.getBoundingClientRect().width;
+    const baseWidths: Record<ColKey, number> = {
+      ...(colWidths ?? DEFAULT_WIDTHS),
+    };
+    // 未手动调宽前文件名列由 1fr 吸收剩余空间；开始拖动时先固化它的实际宽度，
+    // 切到显式列宽模式，避免拖动分隔线时只有别的列在变、分隔线本身不跟手。
+    if (!manualCols && renderedNameWidth) {
+      baseWidths.name = Math.max(COL_MIN.name, renderedNameWidth);
+    }
     const startX = e.clientX;
-    const startW = (colWidths ?? DEFAULT_WIDTHS)[col];
+    const startW = baseWidths[col];
     customized.current = true;
+    suppressSortClickRef.current = true;
+    setManualCols(true);
+    setColWidths(baseWidths);
+    try {
+      target.setPointerCapture(e.pointerId);
+    } catch {
+      // 指针已释放时忽略
+    }
     const move = (ev: PointerEvent) => {
       const w = Math.max(COL_MIN[col], startW + (ev.clientX - startX));
-      setColWidths((p) => ({ ...(p ?? DEFAULT_WIDTHS), [col]: w }));
+      setColWidths((p) => ({ ...(p ?? baseWidths), [col]: w }));
     };
-    const up = () => {
+    let finished = false;
+    const cleanup = () => {
+      if (finished) return;
+      finished = true;
       window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      window.removeEventListener("blur", cleanup);
+      target.removeEventListener("lostpointercapture", cleanup);
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
+      try {
+        if (target.hasPointerCapture(e.pointerId)) {
+          target.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // 元素已卸载时忽略
+      }
+      window.setTimeout(() => {
+        suppressSortClickRef.current = false;
+      }, 0);
     };
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
     window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+    window.addEventListener("blur", cleanup);
+    target.addEventListener("lostpointercapture", cleanup);
+  };
+
+  const handleSortClick = (key: SortKey) => {
+    if (suppressSortClickRef.current) return;
+    toggleSort(key);
   };
 
   if (!sftpContext) {
@@ -1206,9 +1289,34 @@ export function SftpView() {
   const renderedItems = virtualize
     ? filteredItems.slice(virtualRange.start, virtualRange.end)
     : filteredItems;
+  const viewDock = tabs.length > 0 ? sftpPanelPosition : "bottom";
+  const collapseIcon =
+    viewDock === "bottom"
+      ? sftpCollapsed
+        ? "chevron-up"
+        : "chevron-down"
+      : viewDock === "left"
+        ? sftpCollapsed
+          ? "chevron-right"
+          : "chevron-left"
+        : sftpCollapsed
+          ? "chevron-left"
+          : "chevron-right";
+  const renderResizer = (col: ColKey) => (
+    <span
+      className="sftp-resizer"
+      onPointerDown={(e) => startResize(e, col)}
+    />
+  );
 
   return (
-    <div className="sftp-view">
+    <div
+      className={
+        "sftp-view is-dock-" +
+        viewDock +
+        (tabs.length > 0 && sftpCollapsed ? " is-collapsed" : "")
+      }
+    >
       <div className="sftp-toolbar">
         <div className="sftp-pathbar">
           <button
@@ -1234,6 +1342,25 @@ export function SftpView() {
           />
         </div>
         <div className="sftp-toolbar__actions">
+          <span className="sftp-dock-wrap">
+            <button
+              className="ds-btn ds-btn--secondary ds-btn--sm"
+              type="button"
+              title={tr("sftp.dockPosition")}
+              aria-label={tr("sftp.dockPosition")}
+              aria-haspopup="menu"
+              aria-expanded={dockMenu !== null}
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                setNewMenu(false);
+                setDockMenu((current) =>
+                  current ? null : { x: rect.left, y: rect.bottom + 4 }
+                );
+              }}
+            >
+              <Icon name={`panel-${sftpPanelPosition}`} size={12} />
+            </button>
+          </span>
           <button
             className={
               "ds-btn ds-btn--secondary ds-btn--sm" +
@@ -1299,7 +1426,10 @@ export function SftpView() {
               className="ds-btn ds-btn--secondary ds-btn--sm"
               type="button"
               title={tr("sftp.new")}
-              onClick={() => setNewMenu((v) => !v)}
+            onClick={() => {
+              setDockMenu(null);
+              setNewMenu((v) => !v);
+            }}
             >
               <Icon name="plus" size={12} />
             </button>
@@ -1331,7 +1461,7 @@ export function SftpView() {
             )}
           </span>
           <button
-            className="ds-btn ds-btn--tertiary ds-btn--icon"
+            className="ds-btn ds-btn--tertiary ds-btn--icon sftp-collapse-btn"
             type="button"
             title={
               sftpCollapsed
@@ -1340,10 +1470,58 @@ export function SftpView() {
             }
             onClick={toggleSftpCollapsed}
           >
-            <Icon name={sftpCollapsed ? "chevron-up" : "chevron-down"} size={14} />
+            <Icon name={collapseIcon} size={14} />
           </button>
         </div>
       </div>
+
+      {dockMenu &&
+        createPortal(
+          <>
+            <div
+              className="sftp-new-backdrop"
+              onClick={() => setDockMenu(null)}
+            />
+            <div
+              className="ctx-menu sftp-dock-menu is-portal"
+              ref={dockMenuRef}
+              style={{
+                left: dockMenuPos?.x ?? dockMenu.x,
+                top: dockMenuPos?.y ?? dockMenu.y,
+              }}
+              role="menu"
+            >
+              {SFTP_DOCK_OPTIONS.map((option) => {
+                const active = sftpPanelPosition === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    className={"ctx-menu__item" + (active ? " is-active" : "")}
+                    title={tr(option.titleKey)}
+                    onClick={() => {
+                      setSftpPanelPosition(option.id);
+                      setDockMenu(null);
+                    }}
+                  >
+                    <Icon name={option.icon} size={12} />
+                    {tr(option.labelKey)}
+                    {active && (
+                      <Icon
+                        name="check-circle"
+                        size={12}
+                        className="sftp-dock-menu__check"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </>,
+          document.body
+        )}
 
       {filterOpen && (
         <div className="sftp-filterbar">
@@ -1376,6 +1554,7 @@ export function SftpView() {
             ref={listRef}
             className={
               "sftp-list sftp-list--remote" +
+              (manualCols ? " is-manual-cols" : "") +
               (dropHover ? " is-drop-target" : "") +
               (remoteLoading ? " is-loading" : "")
             }
@@ -1426,13 +1605,10 @@ export function SftpView() {
                 "sftp-head__cell" + (sort.key === "name" ? " is-sorted" : "")
               }
               title={tr("sftp.sortName")}
-              onClick={() => toggleSort("name")}
+              onClick={() => handleSortClick("name")}
             >
               文件名<SortArrows state={sortState("name")} />
-              <span
-                className="sftp-resizer"
-                onPointerDown={(e) => startResize(e, "name")}
-              />
+              {renderResizer("name")}
             </button>
             <button
               type="button"
@@ -1440,20 +1616,14 @@ export function SftpView() {
                 "sftp-head__cell" + (sort.key === "size" ? " is-sorted" : "")
               }
               title={tr("sftp.sortSize")}
-              onClick={() => toggleSort("size")}
+              onClick={() => handleSortClick("size")}
             >
               大小<SortArrows state={sortState("size")} />
-              <span
-                className="sftp-resizer"
-                onPointerDown={(e) => startResize(e, "size")}
-              />
+              {renderResizer("size")}
             </button>
             <span className="sftp-head__cell">
               类型
-              <span
-                className="sftp-resizer"
-                onPointerDown={(e) => startResize(e, "type")}
-              />
+              {renderResizer("type")}
             </span>
             <button
               type="button"
@@ -1461,20 +1631,14 @@ export function SftpView() {
                 "sftp-head__cell" + (sort.key === "mtime" ? " is-sorted" : "")
               }
               title={tr("sftp.sortTime")}
-              onClick={() => toggleSort("mtime")}
+              onClick={() => handleSortClick("mtime")}
             >
               修改时间<SortArrows state={sortState("mtime")} />
-              <span
-                className="sftp-resizer"
-                onPointerDown={(e) => startResize(e, "mtime")}
-              />
+              {renderResizer("mtime")}
             </button>
             <span className="sftp-head__cell">
               创建时间
-              <span
-                className="sftp-resizer"
-                onPointerDown={(e) => startResize(e, "ctime")}
-              />
+              {renderResizer("ctime")}
             </span>
             <button
               type="button"
@@ -1482,13 +1646,10 @@ export function SftpView() {
                 "sftp-head__cell" + (sort.key === "perms" ? " is-sorted" : "")
               }
               title={tr("sftp.sortPerms")}
-              onClick={() => toggleSort("perms")}
+              onClick={() => handleSortClick("perms")}
             >
               权限<SortArrows state={sortState("perms")} />
-              <span
-                className="sftp-resizer"
-                onPointerDown={(e) => startResize(e, "perms")}
-              />
+              {renderResizer("perms")}
             </button>
             <button
               type="button"
@@ -1496,13 +1657,10 @@ export function SftpView() {
                 "sftp-head__cell" + (sort.key === "uid" ? " is-sorted" : "")
               }
               title={tr("sftp.sortOwner")}
-              onClick={() => toggleSort("uid")}
+              onClick={() => handleSortClick("uid")}
             >
               用户/组<SortArrows state={sortState("uid")} />
-              <span
-                className="sftp-resizer"
-                onPointerDown={(e) => startResize(e, "owner")}
-              />
+              {renderResizer("owner")}
             </button>
           </div>
           {remoteLoading && (
@@ -1574,7 +1732,10 @@ export function SftpView() {
                 <span className="sftp-row__cell">
                   {it.isDir ? tr("sftp.typeDir") : tr("sftp.typeFile")}
                 </span>
-                <span className="sftp-row__cell sftp-row__cell--time">
+                <span
+                  className="sftp-row__cell sftp-row__cell--time"
+                  title={formatMtime(it.mtime)}
+                >
                   {formatMtime(it.mtime)}
                 </span>
                 <span className="sftp-row__cell sftp-row__cell--time">

@@ -125,4 +125,24 @@ describe("settings", () => {
     expect(loadSettings().theme).toBe("light");
     expect(documentElement.dataset.theme).toBe("light");
   });
+
+  it("SFTP 停靠位置和左右面板比例可持久化", () => {
+    saveSettings({
+      ...DEFAULT_SETTINGS,
+      sftpPanelPosition: "left",
+      sftpPanelSideRatio: 0.33,
+    });
+    expect(loadSettings()).toMatchObject({
+      sftpPanelPosition: "left",
+      sftpPanelSideRatio: 0.33,
+    });
+  });
+
+  it("无效的 SFTP 停靠位置回退到底部", () => {
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ sftpPanelPosition: "top" })
+    );
+    expect(loadSettings().sftpPanelPosition).toBe("bottom");
+  });
 });

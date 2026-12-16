@@ -43,6 +43,7 @@ import { appShortcutKey, isAppShortcut, isZoomShortcut } from "./lib/shortcuts";
 import { useUpdate } from "./store/update";
 import { confirmDialog, toast } from "./store/feedback";
 import { selectWorkspaceTargetTab } from "./lib/workspaceTarget";
+import { sftpRatioFromDrag, sftpSideRatioFromDrag } from "./lib/sftpLayout";
 import {
   applyAppearance,
   loadSettings,
@@ -81,6 +82,16 @@ function adjustFontSize(delta: number) {
   } catch {
     // ignore
   }
+}
+
+function cssMinHeight(element: HTMLElement): number {
+  const value = parseFloat(getComputedStyle(element).minHeight);
+  return Number.isFinite(value) ? value : 0;
+}
+
+function cssMinWidth(element: HTMLElement): number {
+  const value = parseFloat(getComputedStyle(element).minWidth);
+  return Number.isFinite(value) ? value : 0;
 }
 
 function Placeholder({ id }: { id: string }) {
@@ -124,15 +135,38 @@ export default function App() {
   const activeTabId = useApp((s) => s.activeTabId);
   const activity = useApp((s) => s.activity);
   const sftpCollapsed = useApp((s) => s.sftpCollapsed);
+  const sftpPanelPosition = useApp((s) => s.sftpPanelPosition);
   const sidebarCollapsed = useApp((s) => s.sidebarCollapsed);
   const sftpContext = useApp((s) => s.sftpContext);
   const stackRef = useRef<HTMLDivElement>(null);
   const closePromptRef = useRef(false);
-  const dragStateRef = useRef<{ startY: number; startRatio: number } | null>(null);
+  const dragStateRef = useRef<
+    | {
+        orientation: "horizontal";
+        startY: number;
+        startSftpHeight: number;
+        startMainHeight: number;
+        minSftpHeight: number;
+        minMainHeight: number;
+      }
+    | {
+        orientation: "vertical";
+        startX: number;
+        startSftpWidth: number;
+        startMainWidth: number;
+        minSftpWidth: number;
+        minMainWidth: number;
+        side: "left" | "right";
+      }
+    | null
+  >(null);
   const [panelResizing, setPanelResizing] = useState(false);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [sftpRatio, setSftpRatio] = useState(() =>
     Math.min(0.8, Math.max(0.15, loadSettings().sftpPanelRatio || 0.4))
+  );
+  const [sftpSideRatio, setSftpSideRatio] = useState(() =>
+    Math.min(0.65, Math.max(0.15, loadSettings().sftpPanelSideRatio || 0.28))
   );
 
   // 窗口最大化/全屏时去掉圆角，避免四角露出透明缝隙。
@@ -153,31 +187,82 @@ export default function App() {
   }, []);
 
   const startSftpResize = (e: React.PointerEvent) => {
-    if (sftpCollapsed || !stackRef.current) return;
+    const stack = stackRef.current;
+    if (sftpCollapsed || !stack) return;
+    if (sftpPanelPosition !== "bottom") {
+      const sftpEl = stack.querySelector<HTMLElement>(".workspace__sftp");
+      const mainEl = stack.querySelector<HTMLElement>(".workspace__dock-terminal");
+      if (!sftpEl || !mainEl) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setPanelResizing(true);
+      dragStateRef.current = {
+        orientation: "vertical",
+        startX: e.clientX,
+        startSftpWidth: sftpEl.getBoundingClientRect().width,
+        startMainWidth: mainEl.getBoundingClientRect().width,
+        minSftpWidth: cssMinWidth(sftpEl),
+        minMainWidth: cssMinWidth(mainEl),
+        side: sftpPanelPosition,
+      };
+      return;
+    }
+    const sftpEl = stack.querySelector<HTMLElement>(".workspace__sftp");
+    const mainEl = stack.querySelector<HTMLElement>(".workspace__dock-terminal");
+    if (!sftpEl || !mainEl) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     setPanelResizing(true);
     dragStateRef.current = {
+      orientation: "horizontal",
       startY: e.clientY,
-      startRatio: sftpRatio,
+      startSftpHeight: sftpEl.getBoundingClientRect().height,
+      startMainHeight: mainEl.getBoundingClientRect().height,
+      minSftpHeight: cssMinHeight(sftpEl),
+      minMainHeight: cssMinHeight(mainEl),
     };
   };
 
   const moveSftpResize = (e: React.PointerEvent) => {
     const drag = dragStateRef.current;
-    const stack = stackRef.current;
-    if (!drag || !stack) return;
-    const delta = (e.clientY - drag.startY) / Math.max(1, stack.clientHeight);
+    if (!drag) return;
+    if (drag.orientation === "vertical") {
+      setSftpSideRatio(
+        sftpSideRatioFromDrag(
+          drag.startSftpWidth,
+          drag.startMainWidth,
+          e.clientX - drag.startX,
+          drag.minSftpWidth,
+          drag.minMainWidth,
+          drag.side
+        )
+      );
+      return;
+    }
+    // 用实际像素高度换算比例，确保分隔条 1:1 跟随指针且不会在最小高度处卡住。
     setSftpRatio(
-      // sftpRatio 表示下方文件面板占比：向下拖拽应缩小文件面板、放大终端
-      Math.min(0.8, Math.max(0.15, drag.startRatio - delta))
+      sftpRatioFromDrag(
+        drag.startSftpHeight,
+        drag.startMainHeight,
+        e.clientY - drag.startY,
+        drag.minSftpHeight,
+        drag.minMainHeight
+      )
     );
   };
 
   const endSftpResize = () => {
-    if (!dragStateRef.current) return;
+    const drag = dragStateRef.current;
+    if (!drag) return;
     dragStateRef.current = null;
     setPanelResizing(false);
+    if (drag.orientation === "vertical") {
+      setSftpSideRatio((ratio) => {
+        saveSettings({ ...loadSettings(), sftpPanelSideRatio: ratio });
+        return ratio;
+      });
+      return;
+    }
     setSftpRatio((ratio) => {
       saveSettings({ ...loadSettings(), sftpPanelRatio: ratio });
       return ratio;
@@ -188,6 +273,14 @@ export default function App() {
     setSftpRatio((current) => {
       const ratio = Math.min(0.8, Math.max(0.15, current + delta));
       saveSettings({ ...loadSettings(), sftpPanelRatio: ratio });
+      return ratio;
+    });
+  };
+
+  const adjustSftpSideRatio = (delta: number) => {
+    setSftpSideRatio((current) => {
+      const ratio = Math.min(0.65, Math.max(0.15, current + delta));
+      saveSettings({ ...loadSettings(), sftpPanelSideRatio: ratio });
       return ratio;
     });
   };
@@ -536,42 +629,29 @@ export default function App() {
       activityView = <Placeholder id={activity} />;
     }
 
-    return (
+    const isSideDock = sftpPanelPosition !== "bottom";
+    const bottomTerminalGrow = sftpCollapsed ? 1 : 1 - sftpRatio;
+    const sideTerminalGrow = sftpCollapsed ? 1 : 1 - sftpSideRatio;
+    const terminalGrow = !hasTabs
+      ? 1
+      : isSideDock
+        ? sideTerminalGrow
+        : bottomTerminalGrow;
+    const terminalArea = (
       <>
-        <div
-          ref={stackRef}
-          className={
-            "workspace__terminal-stack" +
-            (isTerm ? "" : " is-hidden") +
-            (panelResizing ? " is-panel-resizing" : "")
-          }
-        >
-          <EditorTabs />
-          {hasTabs ? (
-            <div
-              className="workspace__main workspace__main--files"
-              // 收起时文件面板不再参与分配，终端必须吃掉全部剩余高度，
-              // 否则 flex-grow 总和小于 1 会在底部留下空白。
-              style={{ flexGrow: sftpCollapsed ? 1 : 1 - sftpRatio }}
-            >
-              {tabs
-                .filter((t) => !t.hidden)
-                .map((tab) => {
-                  // 分屏 pane 标签（兼容历史数据）：主标签 + 其 pane 标签并排渲染
-                  const panes = tabs.filter((p) => p.splitOf === tab.id);
-                  const isActive = tab.id === activeTabId;
-                  if (panes.length === 0) {
-                    return (
-                      <div
-                        key={tab.id}
-                        className={
-                          "workspace__terminal-slot" + (isActive ? " is-active" : "")
-                        }
-                      >
-                        <TerminalView tab={tab} />
-                      </div>
-                    );
-                  }
+        <EditorTabs />
+        {hasTabs ? (
+          <div
+            className="workspace__main workspace__main--files"
+            style={{ flexGrow: 1 }}
+          >
+            {tabs
+              .filter((t) => !t.hidden)
+              .map((tab) => {
+                // 分屏 pane 标签（兼容历史数据）：主标签 + 其 pane 标签并排渲染
+                const panes = tabs.filter((p) => p.splitOf === tab.id);
+                const isActive = tab.id === activeTabId;
+                if (panes.length === 0) {
                   return (
                     <div
                       key={tab.id}
@@ -579,90 +659,162 @@ export default function App() {
                         "workspace__terminal-slot" + (isActive ? " is-active" : "")
                       }
                     >
-                      <div className="workspace__split">
-                        <div className="workspace__split-pane">
-                          <TerminalView tab={tab} />
-                        </div>
-                        {panes.map((p) => (
-                          <div className="workspace__split-pane" key={p.id}>
-                            <TerminalView tab={p} />
-                          </div>
-                        ))}
-                      </div>
+                      <TerminalView tab={tab} />
                     </div>
                   );
-                })}
-            </div>
-          ) : isTerm ? (
-            activity === "sftp" ? (
-              <Suspense fallback={<ViewLoading />}>
-                <SftpView />
-              </Suspense>
-            ) : (
-              <div className="workspace__empty">
-                <span className="workspace__empty-logo">
-                  <Icon name="terminal" size={28} />
-                </span>
-                <div className="workspace__empty-text">{t("app.emptyTitle")}</div>
-                <div className="workspace__empty-sub">{t("app.emptySub")}</div>
-                <button
-                  className="ds-btn ds-btn--brand workspace__empty-btn"
-                  type="button"
-                  onClick={() => useApp.getState().openNewConnection()}
-                >
-                  <Icon name="plus" size={14} />
-                  {t("session.newConnTitle")}
-                </button>
-                <div className="workspace__empty-shortcut">
-                  <span className="ds-kbd">{appShortcutKey("T")}</span>{" "}
-                  {t("app.quickNew")}
-                </div>
-              </div>
-            )
-          ) : null}
-          {hasTabs && <CommandInput />}
-          {hasTabs && !sftpCollapsed && (
-            <div
-              className="workspace__panel-resizer"
-              role="separator"
-              aria-orientation="horizontal"
-              aria-label={t("app.resizePanel")}
-              tabIndex={0}
-              aria-valuenow={Math.round(sftpRatio * 100)}
-              aria-valuemin={15}
-              aria-valuemax={80}
-              onPointerDown={startSftpResize}
-              onPointerMove={moveSftpResize}
-              onPointerUp={endSftpResize}
-              onPointerCancel={endSftpResize}
-              onLostPointerCapture={endSftpResize}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  adjustSftpRatio(0.02);
-                } else if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  adjustSftpRatio(-0.02);
                 }
-              }}
-            />
-          )}
-          {hasTabs && (
-            <div
-              className={
-                "workspace__sftp" + (sftpCollapsed ? " workspace__sftp--collapsed" : "")
-              }
-              style={
-                sftpCollapsed
-                  ? undefined
-                  : { flexGrow: sftpRatio, flexShrink: 1, flexBasis: 0 }
-              }
-            >
-              <Suspense fallback={<ViewLoading />}>
-                <SftpView />
-              </Suspense>
+                return (
+                  <div
+                    key={tab.id}
+                    className={
+                      "workspace__terminal-slot" + (isActive ? " is-active" : "")
+                    }
+                  >
+                    <div className="workspace__split">
+                      <div className="workspace__split-pane">
+                        <TerminalView tab={tab} />
+                      </div>
+                      {panes.map((p) => (
+                        <div className="workspace__split-pane" key={p.id}>
+                          <TerminalView tab={p} />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        ) : isTerm ? (
+          activity === "sftp" ? (
+            <Suspense fallback={<ViewLoading />}>
+              <SftpView />
+            </Suspense>
+          ) : (
+            <div className="workspace__empty">
+              <span className="workspace__empty-logo">
+                <Icon name="terminal" size={28} />
+              </span>
+              <div className="workspace__empty-text">{t("app.emptyTitle")}</div>
+              <div className="workspace__empty-sub">{t("app.emptySub")}</div>
+              <button
+                className="ds-btn ds-btn--brand workspace__empty-btn"
+                type="button"
+                onClick={() => useApp.getState().openNewConnection()}
+              >
+                <Icon name="plus" size={14} />
+                {t("session.newConnTitle")}
+              </button>
+              <div className="workspace__empty-shortcut">
+                <span className="ds-kbd">{appShortcutKey("T")}</span>{" "}
+                {t("app.quickNew")}
+              </div>
             </div>
-          )}
+          )
+        ) : null}
+        {hasTabs && <CommandInput />}
+      </>
+    );
+
+    const sftpResizer = hasTabs && !sftpCollapsed ? (
+      <div
+        key="sftp-resizer"
+        className={
+          "workspace__panel-resizer" +
+          (isSideDock ? " workspace__panel-resizer--vertical" : "")
+        }
+        role="separator"
+        aria-orientation={isSideDock ? "vertical" : "horizontal"}
+        aria-label={t("app.resizePanel")}
+        tabIndex={0}
+        aria-valuenow={Math.round((isSideDock ? sftpSideRatio : sftpRatio) * 100)}
+        aria-valuemin={15}
+        aria-valuemax={isSideDock ? 65 : 80}
+        onPointerDown={startSftpResize}
+        onPointerMove={moveSftpResize}
+        onPointerUp={endSftpResize}
+        onPointerCancel={endSftpResize}
+        onLostPointerCapture={endSftpResize}
+        onKeyDown={(e) => {
+          if (!isSideDock) {
+            if (e.key === "ArrowUp") {
+              e.preventDefault();
+              adjustSftpRatio(0.02);
+            } else if (e.key === "ArrowDown") {
+              e.preventDefault();
+              adjustSftpRatio(-0.02);
+            }
+            return;
+          }
+          const growKey =
+            sftpPanelPosition === "left" ? "ArrowRight" : "ArrowLeft";
+          const shrinkKey =
+            sftpPanelPosition === "left" ? "ArrowLeft" : "ArrowRight";
+          if (e.key === growKey) {
+            e.preventDefault();
+            adjustSftpSideRatio(0.02);
+          } else if (e.key === shrinkKey) {
+            e.preventDefault();
+            adjustSftpSideRatio(-0.02);
+          }
+        }}
+      />
+    ) : null;
+
+    const sftpPanel = hasTabs ? (
+      <div
+        key="sftp-panel"
+        className={
+          "workspace__sftp" +
+          (isSideDock ? " workspace__sftp--side" : "") +
+          (sftpCollapsed
+            ? isSideDock
+              ? " workspace__sftp--collapsed-side"
+              : " workspace__sftp--collapsed"
+            : "")
+        }
+        style={
+          sftpCollapsed
+            ? undefined
+            : {
+                flexGrow: isSideDock ? sftpSideRatio : sftpRatio,
+                flexShrink: 1,
+                flexBasis: 0,
+              }
+        }
+      >
+        <Suspense fallback={<ViewLoading />}>
+          <SftpView />
+        </Suspense>
+      </div>
+    ) : null;
+
+    return (
+      <>
+        <div
+          ref={stackRef}
+          className={
+            "workspace__terminal-stack" +
+            (isTerm ? "" : " is-hidden") +
+            (panelResizing ? " is-panel-resizing" : "") +
+            " is-sftp-dock-" +
+            sftpPanelPosition
+          }
+        >
+          <div className="workspace__dock-layout">
+            <div
+              key="terminal"
+              className="workspace__dock-terminal"
+              style={{
+                flexGrow: terminalGrow,
+                flexShrink: 1,
+                flexBasis: 0,
+              }}
+            >
+              {terminalArea}
+            </div>
+            {sftpResizer}
+            {sftpPanel}
+          </div>
         </div>
         {!isTerm && (
           <div className="workspace__activity" key={activity}>

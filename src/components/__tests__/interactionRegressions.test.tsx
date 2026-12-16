@@ -161,3 +161,178 @@ describe("设置入口回归", () => {
     expect(titlebar).not.toContain('<Icon name="settings" size={16} />');
   });
 });
+
+describe("终端提示符与 SFTP 面板交互回归", () => {
+  const terminal = source("src/components/TerminalView.tsx");
+  const sidebar = source("src/components/SessionSidebar.tsx");
+  const sftp = source("src/components/SftpView.tsx");
+  const app = source("src/App.tsx");
+  const css = source("src/styles/global.css");
+
+  it("终端字符间距避免提示符 ]# 粘连", () => {
+    expect(terminal).toContain("letterSpacing: 1.5");
+  });
+
+  it("会话侧栏选中条跟随当前 SSH 标签", () => {
+    expect(sidebar).toContain("activeSessionIdForTabs(tabs, activeTabId)");
+    expect(sidebar).toContain("selectedSessionId === s.id");
+  });
+
+  it("SFTP 路径栏为右侧按钮预留间距", () => {
+    expect(css).toMatch(
+      /\.sftp-toolbar \{[^}]*padding: 0 10px 0 4px;[^}]*gap: 8px;/
+    );
+    expect(css).toMatch(/\.sftp-toolbar__actions \{[^}]*gap: 4px;/);
+  });
+
+  it("SFTP 列宽拖动跟手且面板分隔条按真实高度换算", () => {
+    expect(sftp).toContain("setPointerCapture");
+    expect(sftp).toContain("setManualCols(true)");
+    expect(sftp).toContain("suppressSortClickRef");
+    expect(sftp).toContain("is-manual-cols");
+    expect(css).toMatch(
+      /\.sftp-list\.is-manual-cols \.sftp-head,[\s\S]*grid-template-columns: var\(--sftp-name\)/
+    );
+    expect(app).toContain("sftpRatioFromDrag(");
+  });
+});
+
+describe("终端断线重连历史回归", () => {
+  const terminal = source("src/components/TerminalView.tsx");
+
+  it("重连复用 xterm 实例并保留断线前的滚动历史", () => {
+    expect(terminal).not.toContain("[tab.id, retryKey, reconnectNonce]");
+    expect(terminal).toContain(
+      "// eslint-disable-next-line react-hooks/exhaustive-deps\n  }, [tab.id]);"
+    );
+    expect(terminal).toContain("connectRef.current = connect;");
+    expect(terminal).toContain("connectRef.current?.();");
+  });
+
+  it("旧 shell 延迟关闭事件不会误清新连接状态", () => {
+    expect(terminal).toContain("activeShellIdRef.current");
+    expect(terminal).toContain("e.shellId !== activeShellIdRef.current");
+  });
+});
+
+describe("标签栏拖动排序回归", () => {
+  const editorTabs = source("src/components/EditorTabs.tsx");
+  const store = source("src/store/app.ts");
+  const css = source("src/styles/global.css");
+
+  it("标签栏支持指针拖拽重排且分屏跟随", () => {
+    expect(editorTabs).toContain("beginTabDrag");
+    expect(editorTabs).toContain("data-tab-id={tab.id}");
+    expect(editorTabs).toContain('closest(".ds-editortab__close")');
+    expect(store).toContain("reorderMainTabs");
+    expect(css).toContain(".ds-editortab.is-dragging");
+    expect(css).toContain(".ds-editortab.is-drop-before::after");
+  });
+});
+
+describe("分组连接双击新开标签回归", () => {
+  const sidebar = source("src/components/SessionSidebar.tsx");
+  const editorTabs = source("src/components/EditorTabs.tsx");
+
+  it("双击分组下连接每次都新建标签且不复用已有标签", () => {
+    expect(sidebar).toContain("onDoubleClick={() => openSession(s)}");
+    expect(sidebar).toMatch(
+      /const openSession = \(session: Session\) => \{[\s\S]*?addTab\(\{\s*id: nextTabId\(\)/
+    );
+    expect(sidebar).not.toMatch(
+      /const openSession = \(session: Session\) => \{[\s\S]*?setActiveTab/
+    );
+  });
+
+  it("新开标签后自动滚动到当前标签", () => {
+    expect(editorTabs).toContain("tabsBarRef");
+    expect(editorTabs).toContain("visibleTabCount");
+    expect(editorTabs).toContain("bar.scrollLeft");
+  });
+});
+
+describe("SFTP 面板停靠位置回归", () => {
+  const app = source("src/App.tsx");
+  const sftp = source("src/components/SftpView.tsx");
+  const store = source("src/store/app.ts");
+  const css = source("src/styles/global.css");
+
+  it("SFTP 面板支持左侧、底部、右侧停靠并持久化设置", () => {
+    expect(sftp).toContain("SFTP_DOCK_OPTIONS");
+    expect(sftp).toContain("setSftpPanelPosition");
+    expect(sftp).toContain("sftp-dock-menu");
+    expect(store).toContain("sftpPanelPosition: position");
+    expect(store).toContain("sftpCollapsed: false");
+  });
+
+  it("左右停靠时生成横向布局与可拖拽竖向分隔条", () => {
+    expect(app).toContain('"workspace__dock-layout"');
+    expect(app).toContain('"workspace__dock-terminal"');
+    expect(app).toContain('key="terminal"');
+    expect(app).toContain('key="sftp-panel"');
+    expect(app).toContain("workspace__panel-resizer--vertical");
+    expect(app).toContain("sftpSideRatioFromDrag(");
+    expect(app).toContain("is-sftp-dock-");
+    expect(css).toMatch(
+      /\.workspace__terminal-stack\.is-sftp-dock-left \.workspace__dock-layout \{[^}]*flex-direction: row-reverse;/
+    );
+    expect(css).toMatch(
+      /\.workspace__terminal-stack\.is-sftp-dock-right \.workspace__dock-layout \{[^}]*flex-direction: row;/
+    );
+    expect(css).toContain(".workspace__dock-layout");
+    expect(css).toContain(".workspace__dock-terminal");
+    expect(css).toContain(".workspace__sftp--side");
+    expect(css).toContain(".workspace__panel-resizer--vertical");
+  });
+
+  it("左右停靠使用紧凑三列文件列表并保留完整年份时间", () => {
+    expect(sftp).not.toContain("formatCompactMtime");
+    expect(sftp).toContain("formatMtime(it.mtime)");
+    expect(css).toMatch(
+      /\.sftp-view\.is-dock-left \.sftp-list \.sftp-head,[\s\S]*calc\(var\(--body-xs-font-size\) \* 9\.8 \+ 8px\);/
+    );
+    expect(css).toMatch(
+      /\.sftp-view\.is-dock-left \.sftp-list \.sftp-resizer,[\s\S]*display: none;/
+    );
+  });
+
+  it("SFTP 工具栏和表头区域保持工作区左侧竖线连续", () => {
+    expect(css).toMatch(/\.workspace::before \{[\s\S]*z-index: 20;/);
+    expect(css).toMatch(/\.sftp-toolbar \{[\s\S]*z-index: 10;/);
+    expect(css).toMatch(/\.sftp-head \{[\s\S]*z-index: 5;/);
+  });
+});
+
+describe("监控布局与更新页 UI 回归", () => {
+  const css = source("src/styles/global.css");
+  const settings = source("src/components/SettingsView.tsx");
+  const updateDialog = source("src/components/UpdateDialog.tsx");
+  const i18n = source("src/lib/i18n.ts");
+
+  it("监控系统信息和指标卡片随侧栏折叠铺满可用宽度", () => {
+    expect(css).toMatch(
+      /\.mon-grid \{[\s\S]*grid-template-columns: repeat\(auto-fit, minmax\(220px, 1fr\)\);/
+    );
+    expect(css).toMatch(
+      /\.sys-grid \{[\s\S]*grid-template-columns: repeat\(auto-fit, minmax\(220px, 1fr\)\);/
+    );
+  });
+
+  it("更新检查与测试结果使用独立可换行状态条", () => {
+    expect(settings).toContain("st-update-notice");
+    expect(settings).toContain("detail?: string");
+    expect(settings).toContain('tone: "error"');
+    expect(settings).toContain('t("st.mirrorCustomUrl")');
+    expect(settings).toContain("t(currentCat.descKey)");
+    expect(updateDialog).toContain("v{info.currentVersion}");
+    expect(updateDialog).toContain("v{info.latestVersion}");
+    expect(updateDialog).toContain('t("update.source")');
+    expect(css).toMatch(
+      /\.st-update-notice \{[\s\S]*overflow-wrap: anywhere;/
+    );
+    expect(i18n).toContain('"st.cat.updatesDesc": "版本检查、镜像加速与网络代理设置"');
+    expect(i18n).toContain(
+      '"st.cat.updatesDesc": "Version checks, mirror acceleration, and proxy settings"'
+    );
+  });
+});

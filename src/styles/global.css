@@ -1897,7 +1897,8 @@ a {
   width: 1px;
   background: var(--divider-vertical);
   pointer-events: none;
-  z-index: 2;
+  /* 盖过 SFTP 工具栏（10）与吸顶表头（5）背景，避免底部/左侧停靠时竖线在左上角断开。 */
+  z-index: 20;
 }
 
 .workspace__empty {
@@ -1989,11 +1990,11 @@ a {
 
 .sftp-toolbar {
   height: 36px;
-  padding: 0 0 0 4px;
+  padding: 0 10px 0 4px;
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 4px;
+  gap: 8px;
   border-bottom: 1px solid var(--border-neutral-l1);
   background: var(--bg-base-secondary);
   position: relative;
@@ -2014,7 +2015,7 @@ a {
 .sftp-toolbar__actions {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -2027,6 +2028,94 @@ a {
   width: 26px;
   min-width: 26px;
   padding: 0;
+}
+
+.sftp-toolbar__actions .ds-btn--icon {
+  width: 26px;
+  height: 24px;
+}
+
+.sftp-view.is-dock-left .sftp-toolbar,
+.sftp-view.is-dock-right .sftp-toolbar {
+  height: auto;
+  min-height: 36px;
+  padding: 4px 8px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-content: center;
+}
+
+.sftp-view.is-dock-left .sftp-pathbar,
+.sftp-view.is-dock-right .sftp-pathbar {
+  flex: 1 1 100%;
+}
+
+.sftp-view.is-dock-left .sftp-toolbar__actions,
+.sftp-view.is-dock-right .sftp-toolbar__actions {
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.sftp-view.is-dock-left.is-collapsed .sftp-toolbar,
+.sftp-view.is-dock-right.is-collapsed .sftp-toolbar {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 6px 0;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: center;
+  align-content: center;
+  justify-content: flex-start;
+  gap: 6px;
+  border-bottom: none;
+}
+
+.sftp-view.is-dock-left.is-collapsed .sftp-pathbar,
+.sftp-view.is-dock-right.is-collapsed .sftp-pathbar,
+.sftp-view.is-dock-left.is-collapsed .sftp-toolbar__actions > :not(.sftp-dock-wrap):not(.sftp-collapse-btn),
+.sftp-view.is-dock-right.is-collapsed .sftp-toolbar__actions > :not(.sftp-dock-wrap):not(.sftp-collapse-btn) {
+  display: none;
+}
+
+.sftp-view.is-dock-left.is-collapsed .sftp-toolbar__actions,
+.sftp-view.is-dock-right.is-collapsed .sftp-toolbar__actions {
+  flex: 0 0 auto;
+  width: auto;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.sftp-view.is-dock-left .toolbar__qc-panel {
+  right: auto;
+  left: 8px;
+  top: 68px;
+}
+
+.sftp-view.is-dock-right .toolbar__qc-panel {
+  right: 8px;
+  top: 68px;
+}
+
+.sftp-view.is-dock-left .sftp-panes.has-local,
+.sftp-view.is-dock-right .sftp-panes.has-local {
+  flex-direction: column;
+}
+
+.sftp-view.is-dock-left .sftp-panes.has-local .local-files,
+.sftp-view.is-dock-right .sftp-panes.has-local .local-files {
+  flex: 1 1 45%;
+  min-height: 0;
+  border-bottom: 1px solid var(--border-neutral-l1);
+}
+
+.sftp-view.is-dock-left .sftp-panes.has-local .sftp-list--remote,
+.sftp-view.is-dock-right .sftp-panes.has-local .sftp-list--remote {
+  border-left: none;
 }
 
 .sftp-filterbar,
@@ -2106,6 +2195,11 @@ a {
   display: inline-flex;
 }
 
+.sftp-dock-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
 .sftp-new-backdrop {
   position: fixed;
   inset: 0;
@@ -2119,6 +2213,16 @@ a {
   left: auto;
   z-index: 210;
   min-width: 150px;
+}
+
+.ctx-menu.sftp-dock-menu {
+  z-index: 210;
+  min-width: 140px;
+}
+
+.sftp-dock-menu__check {
+  margin-left: auto;
+  color: var(--bg-brand);
 }
 
 .sftp-pathbar__input {
@@ -2317,6 +2421,54 @@ a {
   padding: 0 6px;
 }
 
+/* 手动调宽后七列全部使用显式像素宽度，拖动哪条分隔线哪条就跟随指针。 */
+.sftp-list.is-manual-cols .sftp-head,
+.sftp-list.is-manual-cols .sftp-row {
+  grid-template-columns: var(--sftp-name) var(--sftp-size) var(--sftp-type) var(--sftp-mtime) var(--sftp-ctime) var(--sftp-perms) var(--sftp-owner);
+}
+
+/* 左右停靠时面板较窄：收敛为 文件名 / 大小 / 修改时间 三列；时间列按当前字号留足完整年份宽度。
+   隐藏列宽拖动把手，保留表头点击排序；底部停靠继续使用完整七列。 */
+.sftp-view.is-dock-left .sftp-list .sftp-head,
+.sftp-view.is-dock-right .sftp-list .sftp-head,
+.sftp-view.is-dock-left .sftp-list .sftp-row,
+.sftp-view.is-dock-right .sftp-list .sftp-row {
+  grid-template-columns:
+    minmax(0, 1fr)
+    calc(var(--body-xs-font-size) * 5.6 + 8px)
+    calc(var(--body-xs-font-size) * 9.8 + 8px);
+  gap: 6px;
+}
+
+.sftp-view.is-dock-left .sftp-list .sftp-head > :nth-child(3),
+.sftp-view.is-dock-left .sftp-list .sftp-head > :nth-child(5),
+.sftp-view.is-dock-left .sftp-list .sftp-head > :nth-child(6),
+.sftp-view.is-dock-left .sftp-list .sftp-head > :nth-child(7),
+.sftp-view.is-dock-right .sftp-list .sftp-head > :nth-child(3),
+.sftp-view.is-dock-right .sftp-list .sftp-head > :nth-child(5),
+.sftp-view.is-dock-right .sftp-list .sftp-head > :nth-child(6),
+.sftp-view.is-dock-right .sftp-list .sftp-head > :nth-child(7),
+.sftp-view.is-dock-left .sftp-list .sftp-row > :nth-child(3),
+.sftp-view.is-dock-left .sftp-list .sftp-row > :nth-child(5),
+.sftp-view.is-dock-left .sftp-list .sftp-row > :nth-child(6),
+.sftp-view.is-dock-left .sftp-list .sftp-row > :nth-child(7),
+.sftp-view.is-dock-right .sftp-list .sftp-row > :nth-child(3),
+.sftp-view.is-dock-right .sftp-list .sftp-row > :nth-child(5),
+.sftp-view.is-dock-right .sftp-list .sftp-row > :nth-child(6),
+.sftp-view.is-dock-right .sftp-list .sftp-row > :nth-child(7) {
+  display: none;
+}
+
+.sftp-view.is-dock-left .sftp-list .sftp-resizer,
+.sftp-view.is-dock-right .sftp-list .sftp-resizer {
+  display: none;
+}
+
+.sftp-view.is-dock-left .sftp-list .sftp-row > :nth-child(4),
+.sftp-view.is-dock-right .sftp-list .sftp-row > :nth-child(4) {
+  border-right: none;
+}
+
 .sftp-head {
   position: sticky;
   top: 0;
@@ -2366,6 +2518,7 @@ button.sftp-head__cell {
   width: 10px;
   cursor: col-resize;
   z-index: 2;
+  touch-action: none;
 }
 
 .sftp-resizer::after {
@@ -2832,6 +2985,7 @@ button.sftp-head__cell {
   border-bottom: none;
   border-radius: 6px 6px 0 0;
   cursor: pointer;
+  user-select: none;
   transition: background 0.1s ease, color 0.1s ease;
 }
 
@@ -2856,6 +3010,31 @@ button.sftp-head__cell {
   height: 2px;
   background: var(--bg-brand);
   border-radius: 6px 6px 0 0;
+}
+
+.ds-editortab.is-dragging {
+  opacity: 0.55;
+  cursor: grabbing;
+}
+
+.ds-editortab.is-drop-before::after,
+.ds-editortab.is-drop-after::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  background: var(--bg-brand);
+  border-radius: var(--radius-full);
+  pointer-events: none;
+}
+
+.ds-editortab.is-drop-before::after {
+  left: 0;
+}
+
+.ds-editortab.is-drop-after::after {
+  right: 0;
 }
 
 .ds-editortab__title {
@@ -2938,6 +3117,41 @@ button.sftp-head__cell {
   min-height: 120px;
 }
 
+.workspace__dock-layout {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace__terminal-stack.is-sftp-dock-left .workspace__dock-layout {
+  flex-direction: row-reverse;
+}
+
+.workspace__terminal-stack.is-sftp-dock-right .workspace__dock-layout {
+  flex-direction: row;
+}
+
+.workspace__dock-terminal {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace__terminal-stack.is-sftp-dock-bottom .workspace__dock-terminal {
+  min-height: 193px;
+}
+
+.workspace__terminal-stack.is-sftp-dock-left .workspace__dock-terminal,
+.workspace__terminal-stack.is-sftp-dock-right .workspace__dock-terminal {
+  min-width: 280px;
+}
+
 /* 终端工作区常驻挂载（EditorTabs + 终端 + 文件面板 + 输入框）：
    切换到监控/设置等其他模块时用 is-hidden 隐藏而非卸载，
    保证 SSH 会话输出与终端状态在切回时完整保留 */
@@ -2964,6 +3178,11 @@ button.sftp-head__cell {
   cursor: row-resize;
 }
 
+.workspace__terminal-stack.is-panel-resizing.is-sftp-dock-left,
+.workspace__terminal-stack.is-panel-resizing.is-sftp-dock-right {
+  cursor: col-resize;
+}
+
 .workspace__sftp {
   flex-grow: 2;
   flex-shrink: 1;
@@ -2978,7 +3197,25 @@ button.sftp-head__cell {
   transition: min-height var(--motion-duration-base) var(--motion-ease-standard);
 }
 
+.workspace__terminal-stack.is-sftp-dock-left .workspace__sftp {
+  border-top: none;
+  border-right: 1px solid var(--border-neutral-l1);
+}
+
+.workspace__terminal-stack.is-sftp-dock-right .workspace__sftp {
+  border-top: none;
+  border-left: 1px solid var(--border-neutral-l1);
+}
+
+.workspace__sftp--side {
+  min-width: 260px;
+  min-height: 0;
+  overflow: visible;
+}
+
 .workspace__panel-resizer {
+  position: relative;
+  z-index: 1;
   height: 3px;
   flex-shrink: 0;
   cursor: row-resize;
@@ -2987,10 +3224,31 @@ button.sftp-head__cell {
   touch-action: none;
 }
 
+.workspace__panel-resizer--vertical {
+  width: 3px;
+  height: auto;
+  align-self: stretch;
+  cursor: col-resize;
+}
+
+.workspace__panel-resizer::before {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+.workspace__panel-resizer--vertical::before {
+  inset: 0 -4px;
+}
+
 .workspace__panel-resizer:hover,
 .workspace__panel-resizer:focus-visible {
   background: var(--bg-brand);
   outline: none;
+}
+
+.workspace__terminal-stack.is-panel-resizing .workspace__panel-resizer {
+  background: var(--bg-brand);
 }
 
 .workspace__terminal-stack.is-panel-resizing .workspace__sftp {
@@ -3004,6 +3262,14 @@ button.sftp-head__cell {
   /* 工具栏 36px + 顶部分隔线 1px，避免折叠后工具栏被裁切 */
   flex-basis: 37px;
   min-height: 37px;
+}
+
+.workspace__sftp--collapsed-side {
+  flex: 0 0 42px;
+  width: 42px;
+  min-width: 42px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .workspace__activity {
@@ -4388,8 +4654,26 @@ button.sftp-head__cell {
 }
 
 .upd-source {
-  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border-neutral-l1);
+  border-radius: var(--radius-full);
+  background: var(--bg-overlay-l1);
+  color: var(--text-secondary);
   font-size: var(--body-xs-font-size);
+}
+
+.upd-source__label {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.upd-source > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .upd-versions__arrow {
@@ -4574,13 +4858,50 @@ button.sftp-head__cell {
   color: var(--text-default);
 }
 
-.st-update-status {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.st-update-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border-neutral-l1);
+  background: var(--bg-overlay-l1);
+  color: var(--text-secondary);
   font-size: var(--body-xs-font-size);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.st-update-notice .icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.st-update-notice__body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.st-update-notice__detail {
   color: var(--text-tertiary);
+  font-family: var(--font-family-mono);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.st-update-notice--success {
+  background: var(--bg-success-popup);
+  color: var(--status-success-default);
+}
+
+.st-update-notice--error {
+  background: var(--status-error-surface-l1, rgba(246, 90, 90, 0.12));
+  color: var(--status-error-default);
+}
+
+.st-update-notice--info {
+  color: var(--text-secondary);
 }
 
 .st-update-body {
@@ -5310,7 +5631,7 @@ button.sftp-head__cell {
 
 .mon-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 10px;
 }
 
@@ -5327,7 +5648,7 @@ button.sftp-head__cell {
 
 .sys-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 10px 16px;
 }
 

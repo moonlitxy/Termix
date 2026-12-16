@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import { highlightPrompt } from "../terminalPrompt";
 
 const GREEN = "\u001b[38;2;140;233;154m";
+const SYMBOL = "\u001b[38;2;121;192;255m";
 const R = "\u001b[0m";
 
-const ROOT_PROMPT = `${GREEN}(base) [root@master01 ~]# ${R}`;
+const ROOT_PROMPT = `${GREEN}(base) [root@master01 ~]${SYMBOL}#${R} `;
 
 describe("highlightPrompt", () => {
-  it("整段提示符统一着色", () => {
+  it("提示符主体与末尾符号分别着色", () => {
     expect(highlightPrompt("(base) [root@master01 ~]# ")).toBe(ROOT_PROMPT);
   });
 
@@ -33,16 +34,23 @@ describe("highlightPrompt", () => {
     );
   });
 
-  it("普通用户提示符同样整段着色", () => {
+  it("普通用户提示符末尾符号同样高亮", () => {
     expect(highlightPrompt("[dev@web /srv/app]$ ")).toBe(
-      `${GREEN}[dev@web /srv/app]$ ${R}`
+      `${GREEN}[dev@web /srv/app]${SYMBOL}$${R} `
     );
   });
 
   it("无方括号的 user@host:~$ 也能着色", () => {
     expect(highlightPrompt("user@host:~$ ")).toBe(
-      `${GREEN}user@host:~$ ${R}`
+      `${GREEN}user@host:~${SYMBOL}$${R} `
     );
+  });
+
+  it("着色不改变提示符的可见文本", () => {
+    const input = "(base) [root@master01 ~]# ";
+    expect(
+      highlightPrompt(input).replace(/\u001b\[[0-9;]*m/g, "")
+    ).toBe(input);
   });
 
   it("普通输出不会被着色", () => {
