@@ -10,7 +10,12 @@ use tokio::sync::Mutex;
 use crate::crypto;
 use crate::db::Db;
 use crate::forward::ForwardService;
+use crate::harness::{
+    AgentApproveInput, AgentPromptInput, AgentSessionStartInput, HarnessService,
+    HarnessSetPathInput, HarnessSetVersionInput, HarnessSettings, HarnessSettingsInput,
+};
 use crate::models::{
+    AgentAuditEntry, AgentHistoryRecord, AgentHistorySaveInput, AgentHistorySession,
     CommandHistory, DiskInfo, ForwardRule, ForwardRuleInput, Group, GroupInput, MasterStatus,
     Metrics, ProcInfo, ServerIpAddresses, ServerIpInfo, Session, SessionExport,
     SessionImportResult, SessionInput, Snippet, SnippetInput, SysInfo, TerminalSession,
@@ -23,9 +28,14 @@ use crate::storage;
 pub static EXIT_CONFIRMED: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command]
-pub fn confirm_exit(app: AppHandle) {
+pub async fn confirm_exit(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.harness.shutdown_all().await;
     EXIT_CONFIRMED.store(true, Ordering::SeqCst);
     app.exit(0);
+    Ok(())
 }
 
 /// 主密码解锁状态（密钥仅在内存中，不落盘）。
@@ -55,6 +65,7 @@ pub struct AppState {
     pub ssh: Arc<SshManager>,
     pub sftp: SftpService,
     pub forward: ForwardService,
+    pub harness: Arc<HarnessService>,
     pub master: MasterService,
     /// 应用数据目录：自动备份（backups/）落盘位置
     pub data_dir: std::path::PathBuf,
@@ -79,6 +90,7 @@ impl AppState {
             ssh,
             sftp,
             forward,
+            harness: Arc::new(HarnessService::new()),
             master: MasterService::new(),
             data_dir,
             default_download_dir,
@@ -1120,9 +1132,259 @@ pub async fn session_disconnect(
     connection_id: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    state.harness.close_for_connection(&connection_id).await;
     state.forward.stop_all().await;
     state.sftp.drop_session(&connection_id).await;
     state.ssh.disconnect(&connection_id).await
+}
+
+// ---- Agent Harness ----
+
+#[tauri::command]
+pub fn harness_settings_get(state: State<'_, AppState>) -> Result<HarnessSettings, String> {
+    Ok(crate::harness::get_settings(&state.db, &state.data_dir))
+}
+
+#[tauri::command]
+pub fn harness_settings_set(
+    input: HarnessSettingsInput,
+    state: State<'_, AppState>,
+) -> Result<HarnessSettings, String> {
+    crate::harness::set_settings(&state.db, &state.data_dir, input)
+}
+
+#[tauri::command]
+pub async fn harness_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
+    crate::harness::list_plugins(&state.db, &state.data_dir).await
+}
+
+#[tauri::command]
+pub async fn harness_refresh(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
+    crate::harness::list_plugins(&state.db, &state.data_dir).await
+}
+
+#[tauri::command]
+pub async fn harness_set_path(
+    input: HarnessSetPathInput,
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
+    crate::harness::set_manual_path(&state.db, input)?;
+    crate::harness::list_plugins(&state.db, &state.data_dir).await
+}
+
+#[tauri::command]
+pub async fn harness_set_version(
+    input: HarnessSetVersionInput,
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
+    crate::harness::set_fixed_version(&state.db, &state.data_dir, input)?;
+    crate::harness::list_plugins(&state.db, &state.data_dir).await
+}
+
+#[tauri::command]
+pub async fn harness_install(
+    app: AppHandle,
+    plugin_id: String,
+    proxy: Option<String>,
+    mirror: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .harness
+        .install_harness(
+            app,
+            &state.db,
+            &state.data_dir,
+            &plugin_id,
+            proxy,
+            mirror,
+        )
+        .await
+        .map(|path| {
+            log::info!("harness: installed {plugin_id} at {}", path.display());
+        })
+}
+
+#[tauri::command]
+pub fn harness_install_cancel(
+    plugin_id: String,
+    state: State<'_, AppState>,
+) -> bool {
+    state.harness.cancel_install(&plugin_id)
+}
+
+#[tauri::command]
+pub async fn harness_check_update(
+    plugin_id: String,
+    proxy: Option<String>,
+    mirror: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<crate::harness::HarnessUpdateInfo, String> {
+    crate::harness::check_update(&state.db, &state.data_dir, &plugin_id, proxy, mirror).await
+}
+
+#[tauri::command]
+pub async fn harness_plugin_import(
+    source_dir: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
+    crate::harness::import_plugin_package(&state.data_dir, Path::new(source_dir.trim()))?;
+    crate::harness::list_plugins(&state.db, &state.data_dir).await
+}
+
+#[tauri::command]
+pub async fn harness_plugin_import_zip(
+    zip_path: String,
+    expected_sha256: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
+    crate::harness::import_plugin_package_zip(
+        &state.data_dir,
+        Path::new(zip_path.trim()),
+        expected_sha256.as_deref(),
+    )?;
+    crate::harness::list_plugins(&state.db, &state.data_dir).await
+}
+
+#[tauri::command]
+pub async fn harness_plugin_rollback(
+    plugin_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
+    crate::harness::rollback_plugin_package(&state.data_dir, &plugin_id)?;
+    crate::harness::list_plugins(&state.db, &state.data_dir).await
+}
+
+#[tauri::command]
+pub fn harness_remove(
+    plugin_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    crate::harness::remove_plugin(&state.db, &state.data_dir, &plugin_id)
+}
+
+#[tauri::command]
+pub async fn agent_session_start(
+    app: AppHandle,
+    input: AgentSessionStartInput,
+    state: State<'_, AppState>,
+) -> Result<crate::harness::AgentSessionInfo, String> {
+    state
+        .harness
+        .start(
+            app,
+            &state.db,
+            &state.data_dir,
+            state.ssh.clone(),
+            input,
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn agent_prompt(
+    input: AgentPromptInput,
+    state: State<'_, AppState>,
+) -> Result<crate::harness::protocol::PromptResult, String> {
+    state.harness.prompt(input).await
+}
+
+#[tauri::command]
+pub async fn agent_cancel(
+    session_id: String,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    state.harness.cancel(&session_id).await
+}
+
+#[tauri::command]
+pub async fn agent_approve(
+    input: AgentApproveInput,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    state.harness.approve(input).await
+}
+
+#[tauri::command]
+pub async fn agent_session_close(
+    session_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.harness.close(&session_id).await
+}
+
+#[tauri::command]
+pub fn agent_history_list(
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Vec<AgentHistorySession>, String> {
+    state.db.list_agent_history(limit.unwrap_or(30))
+}
+
+#[tauri::command]
+pub fn agent_history_load(
+    session_id: String,
+    state: State<'_, AppState>,
+) -> Result<Option<AgentHistoryRecord>, String> {
+    state.db.load_agent_history(&session_id)
+}
+
+#[tauri::command]
+pub fn agent_history_save(
+    mut input: AgentHistorySaveInput,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if input.id.trim().is_empty() {
+        return Err("Agent 历史 ID 不能为空".into());
+    }
+    if input.title.trim().is_empty() {
+        input.title = "未命名对话".into();
+    }
+    input
+        .messages
+        .retain(|message| matches!(message.role.as_str(), "user" | "assistant"));
+    for message in &mut input.messages {
+        if message.content.chars().count() > 200_000 {
+            message.content = message.content.chars().take(200_000).collect();
+        }
+    }
+    if input.messages.len() > 200 {
+        let keep_from = input.messages.len() - 200;
+        input.messages = input.messages.split_off(keep_from);
+    }
+    if input.tool_calls.len() > 200 {
+        let keep_from = input.tool_calls.len() - 200;
+        input.tool_calls = input.tool_calls.split_off(keep_from);
+    }
+    for tool_call in &mut input.tool_calls {
+        if let Some(output) = tool_call.output.take() {
+            tool_call.output = Some(crate::harness::tools::truncate_for_model(
+                &crate::harness::tools::redact_sensitive_output(&output),
+            ));
+        }
+    }
+    state.db.save_agent_history(&input)
+}
+
+#[tauri::command]
+pub fn agent_history_delete(
+    session_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.db.delete_agent_history(&session_id)
+}
+
+#[tauri::command]
+pub fn agent_audit_list(
+    session_id: String,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Vec<AgentAuditEntry>, String> {
+    state.db.list_agent_audit(&session_id, limit.unwrap_or(100))
 }
 
 #[tauri::command]
@@ -1471,6 +1733,26 @@ pub async fn pick_directory(initial: Option<String>) -> Result<Option<String>, S
         .pick_folder()
         .await
         .map(|folder| folder.path().to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub async fn pick_file(initial: Option<String>) -> Result<Option<String>, String> {
+    let mut dialog = rfd::AsyncFileDialog::new().add_filter("ZIP", &["zip"]);
+    if let Some(value) = initial.filter(|value| !value.trim().is_empty()) {
+        let path = PathBuf::from(value);
+        let directory = if path.is_dir() {
+            Some(path)
+        } else {
+            path.parent().map(Path::to_path_buf)
+        };
+        if let Some(directory) = directory.filter(|directory| directory.is_dir()) {
+            dialog = dialog.set_directory(directory);
+        }
+    }
+    Ok(dialog
+        .pick_file()
+        .await
+        .map(|file| file.path().to_string_lossy().into_owned()))
 }
 
 #[tauri::command]

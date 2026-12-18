@@ -28,6 +28,7 @@ jobs:
         run: bash scripts/check-versions.sh
 
       - run: npm ci
+      - run: npm run build
       - run: npm run test:coverage
 
   rust:
@@ -45,4 +46,12 @@ jobs:
       - run: cargo test --lib
         working-directory: src-tauri
 
+      - run: cargo test --test acp_harness
+        working-directory: src-tauri
+
+      - run: cargo test --test opencode_harness
+        working-directory: src-tauri
+
       - run: bash scripts/ssh-test.sh all
+
+      - run: bash scripts/test-harness-plugins.sh

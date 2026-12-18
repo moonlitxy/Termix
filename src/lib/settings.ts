@@ -2,6 +2,11 @@
 // 修改后统一派发 termix-settings-change 事件，供轮询组件动态调整。
 
 import type { Lang } from "./i18n";
+import type { AgentDockPosition, AgentMode } from "../types";
+import {
+  clampAgentRatio,
+  defaultAgentRatio,
+} from "./agentLayout";
 
 export type FontFamilyId = "system" | "pingfang" | "sourceHan" | "wenkai" | "song" | "mono";
 export type SftpPanelPosition = "left" | "bottom" | "right";
@@ -60,6 +65,18 @@ export interface Settings {
   updateProxy: string;
   /** 同步输入：终端输入同时写到其他已连接标签（含分屏） */
   broadcastInput: boolean;
+  /** Agent 停靠面板可见性与布局 */
+  agentPanelOpen: boolean;
+  agentDockPosition: AgentDockPosition;
+  agentLeftRatio: number;
+  agentRightRatio: number;
+  agentBottomRatio: number;
+  /** 默认选中的 Harness 插件 */
+  agentHarnessId: string;
+  /** 默认对话模式：ask 纯问答 / agent 只读工具 */
+  agentMode: AgentMode;
+  /** 会话空闲自动关闭时间（分钟），0 表示不自动关闭 */
+  agentIdleTimeoutMinutes: number;
   /** 界面语言：zh 中文（默认）/ en English */
   lang: Lang;
 }
@@ -88,8 +105,23 @@ export const DEFAULT_SETTINGS: Settings = {
   customMirror: "",
   updateProxy: "",
   broadcastInput: false,
+  agentPanelOpen: false,
+  agentDockPosition: "right",
+  agentLeftRatio: 0.28,
+  agentRightRatio: 0.28,
+  agentBottomRatio: 0.4,
+  agentHarnessId: "opencode",
+  agentMode: "agent",
+  agentIdleTimeoutMinutes: 30,
   lang: "zh",
 };
+
+export function clampAgentIdleTimeout(value: number): number {
+  if (!Number.isFinite(value)) {
+    return DEFAULT_SETTINGS.agentIdleTimeoutMinutes;
+  }
+  return Math.min(240, Math.max(0, Math.round(value)));
+}
 
 export function loadSettings(): Settings {
   try {
@@ -102,14 +134,64 @@ export function loadSettings(): Settings {
       parsed.sftpPanelPosition === "left" || parsed.sftpPanelPosition === "right"
         ? parsed.sftpPanelPosition
         : "bottom";
-    return { ...DEFAULT_SETTINGS, ...parsed, theme, sftpPanelPosition };
+    const agentDockPosition: AgentDockPosition =
+      parsed.agentDockPosition === "left" || parsed.agentDockPosition === "bottom"
+        ? parsed.agentDockPosition
+        : "right";
+    const agentMode: AgentMode = parsed.agentMode === "ask" ? "ask" : "agent";
+    const agentHarnessId =
+      typeof parsed.agentHarnessId === "string" && parsed.agentHarnessId.trim()
+        ? parsed.agentHarnessId.trim()
+        : DEFAULT_SETTINGS.agentHarnessId;
+    const agentIdleTimeoutMinutes =
+      typeof parsed.agentIdleTimeoutMinutes === "number"
+        ? clampAgentIdleTimeout(parsed.agentIdleTimeoutMinutes)
+        : DEFAULT_SETTINGS.agentIdleTimeoutMinutes;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      theme,
+      sftpPanelPosition,
+      agentPanelOpen: parsed.agentPanelOpen === true,
+      agentDockPosition,
+      agentLeftRatio: clampAgentRatio(
+        "left",
+        typeof parsed.agentLeftRatio === "number"
+          ? parsed.agentLeftRatio
+          : defaultAgentRatio("left")
+      ),
+      agentRightRatio: clampAgentRatio(
+        "right",
+        typeof parsed.agentRightRatio === "number"
+          ? parsed.agentRightRatio
+          : defaultAgentRatio("right")
+      ),
+      agentBottomRatio: clampAgentRatio(
+        "bottom",
+        typeof parsed.agentBottomRatio === "number"
+          ? parsed.agentBottomRatio
+          : defaultAgentRatio("bottom")
+      ),
+      agentHarnessId,
+      agentMode,
+      agentIdleTimeoutMinutes,
+    };
   } catch {
     return DEFAULT_SETTINGS;
   }
 }
 
 export function saveSettings(settings: Settings) {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  const normalized: Settings = {
+    ...settings,
+    agentLeftRatio: clampAgentRatio("left", settings.agentLeftRatio),
+    agentRightRatio: clampAgentRatio("right", settings.agentRightRatio),
+    agentBottomRatio: clampAgentRatio("bottom", settings.agentBottomRatio),
+    agentIdleTimeoutMinutes: clampAgentIdleTimeout(
+      settings.agentIdleTimeoutMinutes
+    ),
+  };
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalized));
   window.dispatchEvent(new Event(SETTINGS_CHANGE_EVENT));
 }
 

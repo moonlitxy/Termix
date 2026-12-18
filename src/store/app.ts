@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type {
   Activity,
+  AgentDockPosition,
   AppPaths,
   Group,
   Session,
@@ -16,6 +17,7 @@ import {
   saveSettings,
   type SftpPanelPosition,
 } from "../lib/settings";
+import { clampAgentRatio } from "../lib/agentLayout";
 import { setBoundedTimestampCache } from "../lib/boundedCache";
 import { switchRemotePath } from "../lib/remotePath";
 import {
@@ -87,16 +89,26 @@ interface AppState {
   /** 帮助页滚动锚点：标题栏「关于 Termix」设置后，帮助视图挂载时定位到对应区块 */
   helpAnchor: string | null;
   /** 设置页当前激活的侧边栏页签 */
-  settingsTab: "general" | "terminal" | "security" | "monitor" | "update";
+  settingsTab: "general" | "terminal" | "security" | "monitor" | "agent" | "update";
   /** 同步输入：终端输入同时写到其他已连接标签（含分屏） */
   broadcastInput: boolean;
+  /** Agent 停靠面板状态；关闭面板只隐藏，不终止会话 */
+  agentPanelOpen: boolean;
+  agentDockPosition: AgentDockPosition;
+  agentLeftRatio: number;
+  agentRightRatio: number;
+  agentBottomRatio: number;
+  /** Activity Rail 后台运行状态指示 */
+  agentRunning: boolean;
 
   loadSessions: () => Promise<void>;
   loadGroups: () => Promise<void>;
   setAppPaths: (paths: AppPaths) => void;
   setSearch: (kw: string) => void;
   openPalette: () => void;
-  setSettingsTab: (tab: "general" | "terminal" | "security" | "monitor" | "update") => void;
+  setSettingsTab: (
+    tab: "general" | "terminal" | "security" | "monitor" | "agent" | "update"
+  ) => void;
   closePalette: () => void;
 
   addTab: (tab: Tab) => void;
@@ -133,6 +145,11 @@ interface AppState {
   setTransferWindowOpen: (open: boolean) => void;
   setCommandInputOpen: (open: boolean) => void;
   toggleBroadcastInput: () => void;
+  toggleAgentPanel: () => void;
+  setAgentPanelOpen: (open: boolean) => void;
+  setAgentDockPosition: (position: AgentDockPosition) => void;
+  setAgentRatio: (position: AgentDockPosition, ratio: number) => void;
+  setAgentRunning: (running: boolean) => void;
   /** 请求指定标签重新连接（外部触发，如标题栏重连按钮） */
   requestReconnect: (tabId: string) => void;
 }
@@ -213,6 +230,19 @@ export const useApp = create<AppState>((set, get) => ({
   helpAnchor: null,
   settingsTab: "general",
   broadcastInput: false,
+  agentPanelOpen:
+    typeof window === "undefined" ? false : loadSettings().agentPanelOpen,
+  agentDockPosition:
+    typeof window === "undefined"
+      ? "right"
+      : loadSettings().agentDockPosition,
+  agentLeftRatio:
+    typeof window === "undefined" ? 0.28 : loadSettings().agentLeftRatio,
+  agentRightRatio:
+    typeof window === "undefined" ? 0.28 : loadSettings().agentRightRatio,
+  agentBottomRatio:
+    typeof window === "undefined" ? 0.4 : loadSettings().agentBottomRatio,
+  agentRunning: false,
 
   loadSessions: async () => {
     try {
@@ -605,6 +635,37 @@ export const useApp = create<AppState>((set, get) => ({
       saveSettings({ ...loadSettings(), broadcastInput: next });
       return { broadcastInput: next };
     }),
+  toggleAgentPanel: () =>
+    set((s) => {
+      const next = !s.agentPanelOpen;
+      saveSettings({ ...loadSettings(), agentPanelOpen: next });
+      return { agentPanelOpen: next };
+    }),
+  setAgentPanelOpen: (open) =>
+    set(() => {
+      saveSettings({ ...loadSettings(), agentPanelOpen: open });
+      return { agentPanelOpen: open };
+    }),
+  setAgentDockPosition: (position) =>
+    set(() => {
+      saveSettings({ ...loadSettings(), agentDockPosition: position });
+      return { agentDockPosition: position };
+    }),
+  setAgentRatio: (position, ratio) =>
+    set(() => {
+      const clamped = clampAgentRatio(position, ratio);
+      if (position === "left") {
+        saveSettings({ ...loadSettings(), agentLeftRatio: clamped });
+        return { agentLeftRatio: clamped };
+      }
+      if (position === "bottom") {
+        saveSettings({ ...loadSettings(), agentBottomRatio: clamped });
+        return { agentBottomRatio: clamped };
+      }
+      saveSettings({ ...loadSettings(), agentRightRatio: clamped });
+      return { agentRightRatio: clamped };
+    }),
+  setAgentRunning: (running) => set({ agentRunning: running }),
   requestReconnect: (tabId) =>
     set((s) => ({
       reconnectNonce: { ...s.reconnectNonce, [tabId]: (s.reconnectNonce[tabId] ?? 0) + 1 },

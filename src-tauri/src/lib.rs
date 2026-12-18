@@ -3,6 +3,7 @@ pub mod crypto;
 pub mod db;
 pub mod dropstage;
 pub mod forward;
+pub mod harness;
 pub mod models;
 pub mod sftp;
 pub mod ssh;

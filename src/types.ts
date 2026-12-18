@@ -177,6 +177,262 @@ export type Activity =
   | "help"
   | "settings";
 
+// ---- Agent Harness ----
+
+export type AgentDockPosition = "right" | "left" | "bottom";
+export type AgentMode = "ask" | "agent";
+export type AgentSessionStatus =
+  | "idle"
+  | "starting"
+  | "running"
+  | "stopping"
+  | "stopped"
+  | "error";
+export type HarnessSource = "manual" | "managed" | "path" | "common";
+
+export interface HarnessSettings {
+  installDir: string;
+  defaultPlugin: string;
+}
+
+export interface HarnessSettingsInput {
+  installDir: string;
+}
+
+export interface HarnessSetPathInput {
+  pluginId: string;
+  path: string | null;
+}
+
+export interface HarnessSetVersionInput {
+  pluginId: string;
+  version: string | null;
+}
+
+export interface HarnessPluginView {
+  id: string;
+  name: string;
+  pluginVersion: string;
+  protocol: string;
+  license: string;
+  installed: boolean;
+  enabled: boolean;
+  adapterPath?: string | null;
+  harnessName: string;
+  reuseLocal: boolean;
+  minVersion: string;
+  supportedVersionRange: string;
+  detectedPath?: string | null;
+  detectedVersion?: string | null;
+  source?: HarnessSource | null;
+  compatible: boolean;
+  installHint?: string | null;
+  error?: string | null;
+  warning?: string | null;
+  downloadSupported: boolean;
+  managedVersions: string[];
+  activeVersion?: string | null;
+  fixedVersion?: string | null;
+  canRollback: boolean;
+}
+
+export interface HarnessInstallProgressEvent {
+  pluginId: string;
+  phase: "downloading" | "verifying" | "extracting" | "done" | "error";
+  downloaded: number;
+  total: number;
+  message?: string;
+}
+
+export interface HarnessUpdateInfo {
+  pluginId: string;
+  currentVersion?: string | null;
+  latestVersion?: string | null;
+  updateAvailable: boolean;
+  downloadSupported: boolean;
+  message?: string | null;
+}
+
+export interface AgentSessionStartInput {
+  connectionId: string;
+  harnessId: string;
+  mode: AgentMode;
+}
+
+export interface AgentSessionInfo {
+  sessionId: string;
+  harnessId: string;
+  connectionId: string;
+  status: AgentSessionStatus;
+  modelInfo?: string | null;
+}
+
+export interface AgentHistorySession {
+  id: string;
+  connectionId: string;
+  harnessId: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  messageCount: number;
+}
+
+export interface AgentHistoryMessage {
+  role: "user" | "assistant";
+  content: string;
+  createdAt: number;
+}
+
+export interface AgentHistoryToolCall {
+  turnId: string;
+  callId: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  status: "running" | "ok" | "error";
+  output?: string;
+  truncated?: boolean;
+  durationMs?: number;
+  error?: string;
+}
+
+export interface AgentHistoryRecord extends AgentHistorySession {
+  messages: AgentHistoryMessage[];
+  toolCalls: AgentHistoryToolCall[];
+}
+
+export interface AgentHistorySaveInput {
+  id: string;
+  connectionId: string;
+  harnessId: string;
+  title: string;
+  messages: Array<{
+    role: "user" | "assistant";
+    content: string;
+    createdAt?: number;
+  }>;
+  toolCalls: AgentHistoryToolCall[];
+}
+
+export interface AgentAuditEntry {
+  id?: number;
+  sessionId: string;
+  turnId?: string;
+  toolName: string;
+  arguments: Record<string, unknown>;
+  decision: AgentApprovalDecision;
+  result: string;
+  output?: string;
+  createdAt: number;
+}
+
+export interface AgentPromptMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AgentPromptInput {
+  sessionId: string;
+  turnId: string;
+  mode: AgentMode;
+  messages: AgentPromptMessage[];
+}
+
+export interface AgentPromptResult {
+  sessionId: string;
+  turnId: string;
+  accepted: boolean;
+}
+
+export type AgentApprovalDecision = "allow_once" | "allow_session" | "deny";
+
+export interface AgentApproveInput {
+  sessionId: string;
+  turnId: string;
+  requestId: string;
+  decision: AgentApprovalDecision;
+}
+
+interface AgentEventBase {
+  sessionId: string;
+}
+
+export interface AgentTextDeltaEvent extends AgentEventBase {
+  type: "text_delta";
+  turnId: string;
+  text: string;
+}
+
+export interface AgentToolCallEvent extends AgentEventBase {
+  type: "tool_call";
+  turnId: string;
+  callId: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+export interface AgentToolResultChunkEvent extends AgentEventBase {
+  type: "tool_result_chunk";
+  turnId: string;
+  callId: string;
+  seq: number;
+  chunk: string;
+}
+
+export interface AgentToolResultEvent extends AgentEventBase {
+  type: "tool_result";
+  turnId: string;
+  callId: string;
+  status: "ok" | "error";
+  output?: string;
+  truncated?: boolean;
+  durationMs?: number;
+  error?: string;
+}
+
+export interface AgentApprovalRequestEvent extends AgentEventBase {
+  type: "approval_request";
+  turnId: string;
+  requestId: string;
+  toolName: string;
+  arguments: Record<string, unknown>;
+  risk: string;
+  summary: string;
+}
+
+export interface AgentUsageEvent extends AgentEventBase {
+  type: "usage";
+  turnId?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  durationMs?: number;
+}
+
+export interface AgentDoneEvent extends AgentEventBase {
+  type: "done";
+  turnId: string;
+  status: "completed" | "cancelled" | "error";
+  finishReason?: string;
+}
+
+export interface AgentErrorEvent extends AgentEventBase {
+  type: "error";
+  turnId?: string;
+  code: string;
+  message: string;
+  retryable: boolean;
+}
+
+export type AgentEvent =
+  | AgentTextDeltaEvent
+  | AgentToolCallEvent
+  | AgentToolResultChunkEvent
+  | AgentToolResultEvent
+  | AgentApprovalRequestEvent
+  | AgentUsageEvent
+  | AgentDoneEvent
+  | AgentErrorEvent;
+
 // ---- v0.3: 端口转发 ----
 
 export interface ForwardRule {

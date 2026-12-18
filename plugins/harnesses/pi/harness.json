@@ -1,0 +1,48 @@
+{
+  "id": "pi",
+  "kind": "harness-plugin",
+  "name": "Pi",
+  "pluginVersion": "1.0.0",
+  "license": "MIT",
+  "homepage": "https://github.com/earendil-works/pi-mono",
+  "protocol": "termix-harness-v1",
+  "adapter": {
+    "command": "bin/termix-harness-pi",
+    "args": []
+  },
+  "harness": {
+    "name": "pi",
+    "reuseLocal": true,
+    "minVersion": "1.0.0",
+    "supportedVersionRange": ">=1.0.0 <2.0.0"
+  },
+  "mcp": {
+    "enabled": true,
+    "serverCommand": "termix-mcp-bridge"
+  },
+  "disableLocalTools": true,
+  "envPassthrough": [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_OAUTH_TOKEN",
+    "ANT_LING_API_KEY",
+    "OPENAI_API_KEY",
+    "AZURE_OPENAI_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "NVIDIA_API_KEY",
+    "GEMINI_API_KEY",
+    "GROQ_API_KEY",
+    "CEREBRAS_API_KEY",
+    "XAI_API_KEY",
+    "FIREWORKS_API_KEY",
+    "TOGETHER_API_KEY",
+    "BASETEN_API_KEY",
+    "OPENROUTER_API_KEY",
+    "AI_GATEWAY_API_KEY",
+    "ZAI_API_KEY",
+    "ZAI_CODING_CN_API_KEY",
+    "MISTRAL_API_KEY",
+    "NODE_EXTRA_CA_CERTS"
+  ],
+  "capabilities": ["streaming", "tools", "cancel", "session"]
+}

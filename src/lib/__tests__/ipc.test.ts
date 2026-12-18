@@ -11,6 +11,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 import {
   HISTORY_CHANGED_EVENT,
   ipc,
+  onAgentEvent,
   onConnectionStatus,
   onTerminalOutput,
   onTransferProgress,
@@ -133,6 +134,64 @@ describe("ipc command wrappers", () => {
     });
   });
 
+  it("Harness 与 Agent 会话命令使用统一 IPC 契约", () => {
+    ipc.harnessSettingsGet();
+    ipc.harnessSettingsSet({ installDir: "/tmp/harnesses" });
+    ipc.harnessList();
+    ipc.harnessRefresh();
+    ipc.harnessSetPath({ pluginId: "opencode", path: "/usr/local/bin/opencode" });
+    ipc.harnessInstall("opencode");
+    ipc.harnessCheckUpdate("opencode");
+    ipc.harnessPluginImportZip("/tmp/opencode-plugin.zip");
+    ipc.pickFile("");
+    ipc.harnessRemove("opencode");
+    ipc.agentSessionStart({
+      connectionId: "conn",
+      harnessId: "opencode",
+      mode: "agent",
+    });
+    ipc.agentPrompt({
+      sessionId: "s",
+      turnId: "t",
+      mode: "agent",
+      messages: [{ role: "user", content: "check" }],
+    });
+    ipc.agentCancel("s");
+    ipc.agentApprove({
+      sessionId: "s",
+      turnId: "t",
+      requestId: "r",
+      decision: "deny",
+    });
+    ipc.agentSessionClose("s");
+    ipc.agentAuditList("s", 10);
+
+    expect(mocks.invoke.mock.calls.map(([command]) => command)).toEqual([
+      "harness_settings_get",
+      "harness_settings_set",
+      "harness_list",
+      "harness_refresh",
+      "harness_set_path",
+      "harness_install",
+      "harness_check_update",
+      "harness_plugin_import_zip",
+      "pick_file",
+      "harness_remove",
+      "agent_session_start",
+      "agent_prompt",
+      "agent_cancel",
+      "agent_approve",
+      "agent_session_close",
+      "agent_audit_list",
+    ]);
+    expect(mocks.invoke).toHaveBeenCalledWith("harness_set_path", {
+      input: { pluginId: "opencode", path: "/usr/local/bin/opencode" },
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith("agent_cancel", {
+      sessionId: "s",
+    });
+  });
+
   it("事件监听封装传递载荷并返回 unlisten", async () => {
     mocks.listen.mockResolvedValue(() => {});
     const events: Array<
@@ -144,6 +203,11 @@ describe("ipc command wrappers", () => {
       [onUpdateDownloadProgress, "update-download-progress", { downloaded: 1 }],
       [onUpdateDownloadDone, "update-download-done", { fileName: "f", path: "/f" }],
       [onUpdateDownloadError, "update-download-error", { error: "x" }],
+      [
+        onAgentEvent,
+        "agent-event",
+        { type: "done", sessionId: "s", turnId: "t", status: "completed" },
+      ],
     ];
 
     for (const [register, eventName, payload] of events) {

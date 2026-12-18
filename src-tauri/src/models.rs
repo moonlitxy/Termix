@@ -227,6 +227,111 @@ pub struct ServerIpAddresses {
     pub public: Vec<ServerIpInfo>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentHistorySession {
+    pub id: String,
+    pub connection_id: String,
+    pub harness_id: String,
+    pub title: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub message_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentHistoryMessage {
+    pub role: String,
+    pub content: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentHistoryToolCall {
+    #[serde(default)]
+    pub turn_id: String,
+    #[serde(default)]
+    pub call_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub arguments: serde_json::Value,
+    #[serde(default = "default_history_status")]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+fn default_history_status() -> String {
+    "ok".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentHistoryRecord {
+    pub id: String,
+    pub connection_id: String,
+    pub harness_id: String,
+    pub title: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub message_count: usize,
+    pub messages: Vec<AgentHistoryMessage>,
+    #[serde(default)]
+    pub tool_calls: Vec<AgentHistoryToolCall>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentHistoryMessageInput {
+    pub role: String,
+    pub content: String,
+    #[serde(default)]
+    pub created_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentHistorySaveInput {
+    pub id: String,
+    pub connection_id: String,
+    pub harness_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub messages: Vec<AgentHistoryMessageInput>,
+    #[serde(default)]
+    pub tool_calls: Vec<AgentHistoryToolCall>,
+}
+
+/// Agent 写操作审计记录。
+///
+/// `arguments` 与 `output` 由调用方保证已脱敏 / 截断，本结构不做二次处理；
+/// 持久化层只负责如实落库，避免把凭证原文写入数据库。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAuditEntry {
+    #[serde(default)]
+    pub id: Option<i64>,
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    pub tool_name: String,
+    #[serde(default)]
+    pub arguments: serde_json::Value,
+    pub decision: String,
+    pub result: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    pub created_at: i64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

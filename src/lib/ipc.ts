@@ -1,6 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AgentApproveInput,
+  AgentAuditEntry,
+  AgentEvent,
+  AgentHistoryRecord,
+  AgentHistorySaveInput,
+  AgentHistorySession,
+  AgentPromptInput,
+  AgentPromptResult,
+  AgentSessionInfo,
+  AgentSessionStartInput,
   AppPaths,
   BackupFile,
   CommandHistory,
@@ -9,6 +19,13 @@ import type {
   ForwardRuleInput,
   Group,
   GroupInput,
+  HarnessPluginView,
+  HarnessInstallProgressEvent,
+  HarnessSettings,
+  HarnessSettingsInput,
+  HarnessSetPathInput,
+  HarnessSetVersionInput,
+  HarnessUpdateInfo,
   MasterStatus,
   Metrics,
   ProcInfo,
@@ -32,6 +49,8 @@ export const ipc = {
   appPaths: () => invoke<AppPaths>("app_paths"),
   pickDirectory: (initial?: string) =>
     invoke<string | null>("pick_directory", { initial: initial ?? null }),
+  pickFile: (initial?: string) =>
+    invoke<string | null>("pick_file", { initial: initial ?? null }),
   dataDirSet: (path: string) =>
     invoke<DataDirChange>("data_dir_set", { path }),
   downloadDirSet: (path: string | null) =>
@@ -208,6 +227,65 @@ export const ipc = {
   serverIpAddresses: (connectionId: string) =>
     invoke<ServerIpAddresses>("server_ip_addresses", { connectionId }),
 
+  // ---- Agent Harness ----
+  harnessSettingsGet: () => invoke<HarnessSettings>("harness_settings_get"),
+  harnessSettingsSet: (input: HarnessSettingsInput) =>
+    invoke<HarnessSettings>("harness_settings_set", { input }),
+  harnessList: () => invoke<HarnessPluginView[]>("harness_list"),
+  harnessRefresh: () => invoke<HarnessPluginView[]>("harness_refresh"),
+  harnessSetPath: (input: HarnessSetPathInput) =>
+    invoke<HarnessPluginView[]>("harness_set_path", { input }),
+  harnessSetVersion: (input: HarnessSetVersionInput) =>
+    invoke<HarnessPluginView[]>("harness_set_version", { input }),
+  harnessInstall: (
+    pluginId: string,
+    proxy: string | null = null,
+    mirror: string | null = null
+  ) => invoke<void>("harness_install", { pluginId, proxy, mirror }),
+  harnessInstallCancel: (pluginId: string) =>
+    invoke<boolean>("harness_install_cancel", { pluginId }),
+  harnessCheckUpdate: (
+    pluginId: string,
+    proxy: string | null = null,
+    mirror: string | null = null
+  ) =>
+    invoke<HarnessUpdateInfo>("harness_check_update", {
+      pluginId,
+      proxy,
+      mirror,
+    }),
+  harnessPluginImport: (sourceDir: string) =>
+    invoke<HarnessPluginView[]>("harness_plugin_import", { sourceDir }),
+  harnessPluginImportZip: (zipPath: string, expectedSha256?: string | null) =>
+    invoke<HarnessPluginView[]>("harness_plugin_import_zip", {
+      zipPath,
+      expectedSha256: expectedSha256 ?? null,
+    }),
+  harnessPluginRollback: (pluginId: string) =>
+    invoke<HarnessPluginView[]>("harness_plugin_rollback", { pluginId }),
+  harnessRemove: (pluginId: string) =>
+    invoke<void>("harness_remove", { pluginId }),
+  agentSessionStart: (input: AgentSessionStartInput) =>
+    invoke<AgentSessionInfo>("agent_session_start", { input }),
+  agentPrompt: (input: AgentPromptInput) =>
+    invoke<AgentPromptResult>("agent_prompt", { input }),
+  agentCancel: (sessionId: string) =>
+    invoke<boolean>("agent_cancel", { sessionId }),
+  agentApprove: (input: AgentApproveInput) =>
+    invoke<boolean>("agent_approve", { input }),
+  agentSessionClose: (sessionId: string) =>
+    invoke<void>("agent_session_close", { sessionId }),
+  agentHistoryList: (limit = 30) =>
+    invoke<AgentHistorySession[]>("agent_history_list", { limit }),
+  agentHistoryLoad: (sessionId: string) =>
+    invoke<AgentHistoryRecord | null>("agent_history_load", { sessionId }),
+  agentHistorySave: (input: AgentHistorySaveInput) =>
+    invoke<void>("agent_history_save", { input }),
+  agentHistoryDelete: (sessionId: string) =>
+    invoke<void>("agent_history_delete", { sessionId }),
+  agentAuditList: (sessionId: string, limit = 100) =>
+    invoke<AgentAuditEntry[]>("agent_audit_list", { sessionId, limit }),
+
   // ---- 安全（主密码） ----
   masterStatus: () => invoke<MasterStatus>("master_status"),
   masterSet: (master: string, oldMaster?: string) =>
@@ -264,6 +342,18 @@ export function onConnectionStatus(
   cb: (e: ConnectionStatusEvent) => void
 ): Promise<UnlistenFn> {
   return listen<ConnectionStatusEvent>("connection-status", (ev) => cb(ev.payload));
+}
+
+export function onAgentEvent(cb: (e: AgentEvent) => void): Promise<UnlistenFn> {
+  return listen<AgentEvent>("agent-event", (ev) => cb(ev.payload));
+}
+
+export function onHarnessInstallProgress(
+  cb: (e: HarnessInstallProgressEvent) => void
+): Promise<UnlistenFn> {
+  return listen<HarnessInstallProgressEvent>("harness-install-progress", (ev) =>
+    cb(ev.payload)
+  );
 }
 
 export function onTransferProgress(

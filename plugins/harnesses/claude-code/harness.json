@@ -1,0 +1,39 @@
+{
+  "id": "claude-code",
+  "kind": "harness-plugin",
+  "name": "Claude Code",
+  "pluginVersion": "1.0.0",
+  "license": "Commercial",
+  "homepage": "https://claude.com/claude-code",
+  "protocol": "termix-harness-v1",
+  "adapter": {
+    "command": "bin/termix-harness-claude",
+    "args": []
+  },
+  "harness": {
+    "name": "claude",
+    "reuseLocal": true,
+    "minVersion": "1.0.0",
+    "supportedVersionRange": ">=1.0.0"
+  },
+  "mcp": {
+    "enabled": true,
+    "serverCommand": "termix-mcp-bridge"
+  },
+  "disableLocalTools": true,
+  "envPassthrough": [
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "CLOUD_ML_REGION"
+  ],
+  "capabilities": ["streaming", "tools", "cancel", "session"]
+}

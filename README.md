@@ -67,6 +67,22 @@
 - 监控详情页：指标卡 + CPU 实时曲线 + **CPU 核心数 / 主频** + **运行时长**（独立递增）+ 磁盘分区详情 + 进程 Top
 - 刷新间隔可在设置中调整（1 / 2 / 5 秒）
 
+### 本地 Agent（Harness 插件）
+- Agent 面板默认停靠右侧，支持切换左侧 / 底部、拖拽尺寸与重启记忆；关闭面板不终止后台运行中的会话
+- Termix 只实现通用插件宿主协议 `termix-harness-v1`，不内置自研模型循环、OpenCode 专用适配或 Harness 模型 API Key
+- 插件通过独立 `harness.json` 清单声明协议、适配器与版本兼容范围；OpenCode 是默认选中的插件，仓库提供 OpenCode、OpenCode ACP、Codex、Pi、Claude Code 独立插件包，均复用本机绝对路径且不打包进安装包
+- Codex 插件使用隔离 `CODEX_HOME` 与一组 feature disable，只向模型暴露 Termix MCP 只读工具；OpenCode 通过 v2 `permissions` 拒绝本地工具后仅允许 `termix_*`
+- MCP 工具声明 `readOnlyHint` / `destructiveHint=false` / `openWorldHint=false`，兼容在 `approval_policy=never` 下运行的 Codex；未声明只读注解的工具不会被 Codex 自动放行
+- 会话历史保存到 SQLite，支持从 Agent 面板恢复消息与工具卡片、继续对话、删除记录；工具输出入库前再次脱敏和截断
+- 支持多服务器并行巡检：可多选已连接服务器并发下发同一问题并按服务器标注结果；空闲超时可在设置中配置（默认 30 分钟，0 关闭）
+- 单轮超过 60 秒没有任何事件时自动取消并终止 Harness（可用 `TERMIX_HARNESS_TURN_IDLE_TIMEOUT_SECS` 调整）；Termix Protocol 插件每 15 秒发送 `host/ping` 心跳
+- 模型信息来自 Harness（如 ACP `configOptions`）只读展示；设置页支持检查并安装底层 Harness 更新（检查与下载均遵循代理/镜像设置）
+- 写操作需审批：`restart_service` 使用固定命令模板与严格服务名校验，每次调用经审批 UI 确认（支持本次会话复用同一工具授权；超时/拒绝 fail-closed）并写入 SQLite 审计日志
+- 版本索引支持 Ed25519 签名校验（`TERMIX_HARNESS_PUBLIC_KEY` 注入公钥，签名无效 fail-closed；缺失签名仅在开发占位公钥下兼容，注入真实公钥后也 fail-closed）；发布可用 `node scripts/sign-harness-index.mjs --generate <key.pem>` 生成密钥、再以 `<versions.json> --key <key.pem>` 生成 `.sig`
+- 支持手动绝对路径、Termix 托管目录、PATH 与常见安装目录检测，版本不兼容时拒绝启动；不修改系统 PATH
+- OpenCode 底层二进制可从固定官方 HTTPS 版本索引下载，校验文件大小与 SHA-256、检查 ZIP 路径/符号链接后原子安装；支持镜像/代理、固定托管版本与回退，独立插件包支持目录与 ZIP 导入（ZIP 必须提供同名 `.sha256` 旁路文件或显式摘要，校验失败会中止导入）
+- 宿主侧 MCP 工具桥仅绑定 `127.0.0.1` 随机端口，按会话使用 256-bit token，工具做参数白名单、截断与脱敏；Ask 模式隐藏并拒绝全部工具
+
 ### 安全与界面
 - 主密码（PBKDF2 + AES-256-GCM）加密会话密码 / 私钥密码，支持设置 / 修改 / 解锁 / 锁定 / 清除
 - **中英双语界面**：设置 → 通用切换语言，即时生效（含帮助文档）
@@ -149,10 +165,17 @@ cd src-tauri && cargo test   # Rust 后端单元测试
 npm test                     # 前端 Vitest 单元测试
 npm run test:coverage        # 前端覆盖率报告（coverage/）
 npm run test:ssh             # 启动本地隔离 sshd 并跑 SSH/SFTP 集成测试
+npm run test:harness-plugins # 运行各独立 Harness 插件适配器测试
 scripts/check-en-ui.sh       # 真实构建产物英文界面自检（需本机 Chrome）
 ```
 
-> 网络类功能（SSH / SFTP）默认不跑集成测试；`npm run test:ssh` 会用本地隔离 sshd 验证连接与 SFTP。Agent 认证用例默认跳过，需设置 `TERMIX_TEST_AGENT=1` 并自备已 `ssh-add` 的 ssh-agent。
+> 网络类功能（SSH / SFTP）默认不跑集成测试；`npm run test:ssh` 会用本地隔离 sshd 验证连接、SFTP，以及 exec 取消/超时后的远端进程清理。SSH Agent 认证用例默认跳过，需设置 `TERMIX_TEST_AGENT=1` 并自备已 `ssh-add` 的 ssh-agent。
+
+> 真实 CLI 端到端（本机已安装对应 Harness 时使用本地 mock 模型与本地 mock MCP，无需真实模型凭证，默认跳过）：
+> - Codex：`TERMIX_CODEX_E2E=1 TERMIX_CODEX_BIN=... TERMIX_CODEX_ADAPTER_BIN=... node plugins/harnesses/codex/verify/real-codex-mock.cjs`
+> - Pi：`TERMIX_PI_E2E=1 TERMIX_PI_BIN=... TERMIX_PI_ADAPTER_BIN=... node plugins/harnesses/pi/verify/real-pi-mock.cjs`
+> - Claude Code：`TERMIX_CLAUDE_E2E=1 TERMIX_CLAUDE_BIN=... TERMIX_CLAUDE_ADAPTER_BIN=... node plugins/harnesses/claude-code/verify/real-claude-mock.cjs`
+> - OpenCode / ACP：设置 `TERMIX_TEST_REAL_OPENCODE` 后在 `src-tauri` 运行 `cargo test --test opencode_harness`
 
 ---
 
@@ -172,7 +195,7 @@ Termix/
 │   ├── lib/                 # IPC 封装、终端注册表、缓存/筛选/选择、窗口控制、SFTP 菜单等
 │   ├── styles/              # 设计 token + 全局样式（深/浅主题）
 │   └── assets/icons/        # SVG 图标
-└── src-tauri/               # 后端（Rust）
+├── src-tauri/               # 后端（Rust）
     ├── src/
     │   ├── main.rs          # 入口、命令注册、日志初始化
     │   ├── commands.rs      # Tauri IPC 命令
@@ -180,9 +203,11 @@ Termix/
     │   ├── ssh.rs           # SSH 连接 / 终端 channel / 远程转发回调
     │   ├── sftp.rs          # SFTP 操作 + 传输任务队列（断点续传 / 暂停恢复）
     │   ├── forward.rs       # 端口转发（本地 / 远程 / 动态 SOCKS5）
+    │   ├── harness/         # Agent Harness 插件宿主、协议、检测、MCP 工具桥与审批
     │   ├── db.rs            # SQLite（会话/分组/历史/片段/转发/设置）
     │   └── models.rs        # 数据模型
     └── Cargo.toml
+└── plugins/harnesses/          # 独立 Harness 插件包（OpenCode / ACP / Codex / Pi / Claude Code）
 ```
 
 ---

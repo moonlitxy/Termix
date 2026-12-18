@@ -1,0 +1,26 @@
+{
+  "id": "codex",
+  "kind": "harness-plugin",
+  "name": "Codex",
+  "pluginVersion": "1.0.0",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/openai/codex",
+  "protocol": "termix-harness-v1",
+  "adapter": {
+    "command": "bin/termix-harness-codex",
+    "args": []
+  },
+  "harness": {
+    "name": "codex",
+    "reuseLocal": true,
+    "minVersion": "0.178.0",
+    "supportedVersionRange": ">=0.178.0 <0.179.0"
+  },
+  "mcp": {
+    "enabled": true,
+    "serverCommand": "termix-mcp-bridge"
+  },
+  "disableLocalTools": true,
+  "envPassthrough": ["OPENAI_API_KEY", "CODEX_API_KEY"],
+  "capabilities": ["streaming", "tools", "cancel", "session"]
+}

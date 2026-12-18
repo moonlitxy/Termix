@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "./Icon";
 import { ReleaseNotes } from "./ReleaseNotes";
-import { ipc } from "../lib/ipc";
+import { ipc, onHarnessInstallProgress } from "../lib/ipc";
 import { useApp } from "../store/app";
 import {
   FONT_FAMILIES,
   applyAppearance,
+  clampAgentIdleTimeout,
   loadSettings,
   saveSettings,
   type Settings,
@@ -20,14 +21,22 @@ import {
   resolveUpdateEndpoint,
 } from "../lib/updateSource";
 import { formatBytes } from "../lib/formatBytes";
-import { useT } from "../lib/i18n";
+import { backendError, useT } from "../lib/i18n";
 import { useUpdate } from "../store/update";
 import { confirmDialog, toast } from "../store/feedback";
 import { isWindowsPlatform } from "../lib/windowControls";
-import type { AppPaths, BackupFile, MasterStatus } from "../types";
+import type {
+  AppPaths,
+  BackupFile,
+  HarnessInstallProgressEvent,
+  HarnessPluginView,
+  HarnessSettings,
+  HarnessUpdateInfo,
+  MasterStatus,
+} from "../types";
 
 interface Category {
-  id: "general" | "terminal" | "security" | "monitor" | "update";
+  id: "general" | "terminal" | "security" | "monitor" | "agent" | "update";
   labelKey: string;
   icon: string;
   descKey: string;
@@ -38,6 +47,7 @@ const CATEGORIES: Category[] = [
   { id: "terminal", labelKey: "st.cat.terminal", icon: "terminal", descKey: "st.cat.terminalDesc" },
   { id: "security", labelKey: "st.cat.security", icon: "key", descKey: "st.cat.securityDesc" },
   { id: "monitor", labelKey: "st.cat.monitor", icon: "bar", descKey: "st.cat.monitorDesc" },
+  { id: "agent", labelKey: "st.cat.agent", icon: "sparkles", descKey: "st.cat.agentDesc" },
   { id: "update", labelKey: "st.cat.updates", icon: "download", descKey: "st.cat.updatesDesc" },
 ];
 
@@ -246,6 +256,408 @@ export function SettingsView() {
   const [confirmPass, setConfirmPass] = useState("");
   const [oldPass, setOldPass] = useState("");
   const [unlockPass, setUnlockPass] = useState("");
+
+  // ---- Agent Harness：本地检测与路径管理 ----
+  const [harnessSettings, setHarnessSettings] =
+    useState<HarnessSettings | null>(null);
+  const [harnessInstallDir, setHarnessInstallDir] = useState("");
+  const [harnessPlugins, setHarnessPlugins] = useState<HarnessPluginView[]>([]);
+  const [harnessLoading, setHarnessLoading] = useState(false);
+  const [installingHarness, setInstallingHarness] = useState<string | null>(
+    null
+  );
+  const [harnessProgress, setHarnessProgress] =
+    useState<HarnessInstallProgressEvent | null>(null);
+  const [importingHarness, setImportingHarness] = useState(false);
+  const [rollingBackHarness, setRollingBackHarness] = useState(false);
+  const [removingHarness, setRemovingHarness] = useState<string | null>(null);
+  const [savingHarnessDir, setSavingHarnessDir] = useState(false);
+  const [harnessPathDrafts, setHarnessPathDrafts] = useState<
+    Record<string, string>
+  >({});
+  const [savingHarnessPath, setSavingHarnessPath] = useState<string | null>(
+    null
+  );
+  const [savingHarnessVersion, setSavingHarnessVersion] = useState<
+    string | null
+  >(null);
+  const [checkingHarnessUpdate, setCheckingHarnessUpdate] = useState<
+    string | null
+  >(null);
+  const [harnessUpdates, setHarnessUpdates] = useState<
+    Record<string, HarnessUpdateInfo>
+  >({});
+
+  const applyHarnessList = (list: HarnessPluginView[]) => {
+    setHarnessPlugins(list);
+    setHarnessPathDrafts((prev) => {
+      const next = { ...prev };
+      for (const plugin of list) {
+        if (!(plugin.id in next)) {
+          next[plugin.id] =
+            plugin.source === "manual" ? plugin.detectedPath ?? "" : "";
+        }
+      }
+      return next;
+    });
+  };
+
+  const refreshHarnessPlugins = async () => {
+    setHarnessLoading(true);
+    try {
+      applyHarnessList(await ipc.harnessRefresh());
+    } catch (e) {
+      toast.error(
+        t("st.agent.loadFailed", { e: backendError(String(e)) })
+      );
+    } finally {
+      setHarnessLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    setHarnessLoading(true);
+    Promise.all([ipc.harnessSettingsGet(), ipc.harnessList()])
+      .then(([settings, list]) => {
+        if (cancelled) return;
+        setHarnessSettings(settings);
+        setHarnessInstallDir(settings.installDir);
+        applyHarnessList(list);
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          toast.error(
+            t("st.agent.loadFailed", { e: backendError(String(e)) })
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setHarnessLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void onHarnessInstallProgress((event) => {
+      if (!disposed) setHarnessProgress(event);
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {
+        /* browser mode */
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  const chooseHarnessInstallDir = async () => {
+    try {
+      const picked = await ipc.pickDirectory(
+        harnessInstallDir || harnessSettings?.installDir
+      );
+      if (picked) setHarnessInstallDir(picked);
+    } catch (e) {
+      toast.error(t("st.chooseDirFailed", { e: String(e) }));
+    }
+  };
+
+  const saveHarnessInstallDir = async () => {
+    const value = harnessInstallDir.trim();
+    if (!value) {
+      toast.warning(t("st.agent.dirRequired"));
+      return;
+    }
+    if (savingHarnessDir) return;
+    setSavingHarnessDir(true);
+    try {
+      const next = await ipc.harnessSettingsSet({ installDir: value });
+      setHarnessSettings(next);
+      setHarnessInstallDir(next.installDir);
+      toast.success(t("st.agent.installDirSaved"));
+      await refreshHarnessPlugins();
+    } catch (e) {
+      toast.error(backendError(String(e)));
+    } finally {
+      setSavingHarnessDir(false);
+    }
+  };
+
+  const saveHarnessPath = async (
+    plugin: HarnessPluginView,
+    clear = false
+  ) => {
+    if (savingHarnessPath) return;
+    const path = clear
+      ? ""
+      : (harnessPathDrafts[plugin.id] ?? "").trim();
+    setSavingHarnessPath(plugin.id);
+    try {
+      const list = await ipc.harnessSetPath({
+        pluginId: plugin.id,
+        path: path || null,
+      });
+      applyHarnessList(list);
+      const updated = list.find((item) => item.id === plugin.id);
+      setHarnessPathDrafts((prev) => ({
+        ...prev,
+        [plugin.id]:
+          updated?.source === "manual" ? updated.detectedPath ?? "" : "",
+      }));
+      toast.success(t("st.agent.pathSaved"));
+    } catch (e) {
+      toast.error(
+        t("st.agent.loadFailed", { e: backendError(String(e)) })
+      );
+    } finally {
+      setSavingHarnessPath(null);
+    }
+  };
+
+  const setHarnessVersion = async (
+    plugin: HarnessPluginView,
+    version: string
+  ) => {
+    if (savingHarnessVersion) return;
+    setSavingHarnessVersion(plugin.id);
+    try {
+      const list = await ipc.harnessSetVersion({
+        pluginId: plugin.id,
+        version: version || null,
+      });
+      applyHarnessList(list);
+      toast.success(t("st.agent.versionSaved"));
+    } catch (e) {
+      toast.error(
+        t("st.agent.loadFailed", { e: backendError(String(e)) })
+      );
+    } finally {
+      setSavingHarnessVersion(null);
+    }
+  };
+
+  const updateNetworkOptions = () => {
+    const current = loadSettings();
+    let proxy: string | null = null;
+    if (
+      current.updateMode === "proxy" ||
+      (current.updateMode === "mirror" && current.updateProxy.trim())
+    ) {
+      const normalized = normalizeProxyUrl(current.updateProxy);
+      proxy = "proxy" in normalized ? normalized.proxy || null : null;
+    }
+    let mirror: string | null = null;
+    if (current.updateMode === "mirror") {
+      const raw =
+        current.updateMirror === CUSTOM_MIRROR_ID
+          ? current.customMirror
+          : UPDATE_MIRRORS.find((item) => item.id === current.updateMirror)
+              ?.base ?? "";
+      const normalized = normalizeMirrorBase(raw);
+      mirror = "base" in normalized ? normalized.base : null;
+    }
+    return { proxy, mirror };
+  };
+
+  const installHarnessBinary = async (plugin: HarnessPluginView) => {
+    if (installingHarness) return;
+    setInstallingHarness(plugin.id);
+    setHarnessProgress({
+      pluginId: plugin.id,
+      phase: "downloading",
+      downloaded: 0,
+      total: 0,
+    });
+    try {
+      const { proxy, mirror } = updateNetworkOptions();
+      await ipc.harnessInstall(plugin.id, proxy, mirror);
+      toast.success(t("st.agent.installDone"));
+      await refreshHarnessPlugins();
+    } catch (e) {
+      toast.error(
+        t("st.agent.installFailed", { e: backendError(String(e)) })
+      );
+    } finally {
+      setInstallingHarness(null);
+      setHarnessProgress(null);
+    }
+  };
+
+  const cancelHarnessInstall = async (pluginId: string) => {
+    try {
+      const cancelled = await ipc.harnessInstallCancel(pluginId);
+      toast.info(
+        cancelled
+          ? t("st.agent.installCancelled")
+          : t("st.agent.installCancelUnavailable")
+      );
+    } catch (e) {
+      toast.error(backendError(String(e)));
+    }
+  };
+
+  const checkHarnessUpdate = async (plugin: HarnessPluginView) => {
+    if (checkingHarnessUpdate) return;
+    setCheckingHarnessUpdate(plugin.id);
+    try {
+      const { proxy, mirror } = updateNetworkOptions();
+      const info = await ipc.harnessCheckUpdate(plugin.id, proxy, mirror);
+      setHarnessUpdates((prev) => ({ ...prev, [plugin.id]: info }));
+    } catch (e) {
+      toast.error(
+        t("st.agent.updateCheckFailed", { e: backendError(String(e)) })
+      );
+    } finally {
+      setCheckingHarnessUpdate(null);
+    }
+  };
+
+  const importHarnessPlugin = async () => {
+    if (importingHarness) return;
+    try {
+      const picked = await ipc.pickDirectory("");
+      if (!picked) return;
+      const confirmed = await confirmDialog({
+        title: t("st.agent.importConfirmTitle"),
+        message: t("st.agent.importConfirm", { path: picked }),
+        confirmText: t("st.agent.importConfirmAction"),
+        cancelText: t("common.cancel"),
+        danger: true,
+      });
+      if (!confirmed) return;
+      setImportingHarness(true);
+      const list = await ipc.harnessPluginImport(picked);
+      applyHarnessList(list);
+      toast.success(t("st.agent.importDone"));
+    } catch (e) {
+      toast.error(
+        t("st.agent.importFailed", { e: backendError(String(e)) })
+      );
+    } finally {
+      setImportingHarness(false);
+    }
+  };
+
+  const importHarnessZip = async () => {
+    if (importingHarness) return;
+    try {
+      const picked = await ipc.pickFile("");
+      if (!picked) return;
+      const confirmed = await confirmDialog({
+        title: t("st.agent.importConfirmTitle"),
+        message: t("st.agent.importZipConfirm", { path: picked }),
+        confirmText: t("st.agent.importConfirmAction"),
+        cancelText: t("common.cancel"),
+        danger: true,
+      });
+      if (!confirmed) return;
+      setImportingHarness(true);
+      const list = await ipc.harnessPluginImportZip(picked);
+      applyHarnessList(list);
+      toast.success(t("st.agent.importDone"));
+    } catch (e) {
+      toast.error(
+        t("st.agent.importFailed", { e: backendError(String(e)) })
+      );
+    } finally {
+      setImportingHarness(false);
+    }
+  };
+
+  const rollbackHarnessPlugin = async (plugin: HarnessPluginView) => {
+    if (rollingBackHarness) return;
+    const confirmed = await confirmDialog({
+      title: t("st.agent.rollbackTitle"),
+      message: t("st.agent.rollbackConfirm", { name: plugin.name }),
+      confirmText: t("st.agent.rollbackPlugin"),
+      cancelText: t("common.cancel"),
+      danger: true,
+    });
+    if (!confirmed) return;
+    setRollingBackHarness(true);
+    try {
+      const list = await ipc.harnessPluginRollback(plugin.id);
+      applyHarnessList(list);
+      toast.success(t("st.agent.rollbackDone"));
+    } catch (e) {
+      toast.error(
+        t("st.agent.importFailed", { e: backendError(String(e)) })
+      );
+    } finally {
+      setRollingBackHarness(false);
+    }
+  };
+
+  const removeHarnessPlugin = async (plugin: HarnessPluginView) => {
+    if (removingHarness) return;
+    const confirmed = await confirmDialog({
+      title: t("st.agent.removeTitle"),
+      message: t("st.agent.removeConfirm", { name: plugin.name }),
+      confirmText: t("st.agent.removePlugin"),
+      cancelText: t("common.cancel"),
+      danger: true,
+    });
+    if (!confirmed) return;
+    setRemovingHarness(plugin.id);
+    try {
+      await ipc.harnessRemove(plugin.id);
+      await refreshHarnessPlugins();
+      toast.success(t("st.agent.removeDone"));
+    } catch (e) {
+      toast.error(
+        t("st.agent.importFailed", { e: backendError(String(e)) })
+      );
+    } finally {
+      setRemovingHarness(null);
+    }
+  };
+
+  const installProgressLabel = (event: HarnessInstallProgressEvent) => {
+    switch (event.phase) {
+      case "downloading":
+        if (event.total > 0) {
+          return t("st.agent.progressDownloading", {
+            percent: Math.round((event.downloaded / event.total) * 100),
+            done: formatBytes(event.downloaded),
+            total: formatBytes(event.total),
+          });
+        }
+        return t("st.agent.phase.downloading");
+      case "verifying":
+        return t("st.agent.phase.verifying");
+      case "extracting":
+        return t("st.agent.phase.extracting");
+      case "done":
+        return t("st.agent.phase.done");
+      case "error":
+        return event.message || t("st.agent.phase.error");
+    }
+  };
+
+  const harnessSourceLabel = (
+    source: HarnessPluginView["source"]
+  ): string => {
+    switch (source) {
+      case "manual":
+        return t("st.agent.source.manual");
+      case "managed":
+        return t("st.agent.source.managed");
+      case "path":
+        return t("st.agent.source.path");
+      case "common":
+        return t("st.agent.source.common");
+      default:
+        return t("st.agent.source.unknown");
+    }
+  };
 
   // ---- 数据备份：本地滚动快照 ----
   const [backups, setBackups] = useState<BackupFile[]>([]);
@@ -811,6 +1223,450 @@ export function SettingsView() {
               </div>
             )}
           </div>
+        </div>
+
+        <div className="ds-card st-section" data-cat="agent">
+          <div className="res-card__head">
+            <span className="res-card__label">
+              <Icon name="sparkles" size={14} />{t("st.agent.harness")}
+            </span>
+            <span className="ds-tag ds-tag--neutral">
+              {t("st.agent.readonlyBadge")}
+            </span>
+          </div>
+          <div className="st-hint">{t("st.agent.harnessHint")}</div>
+
+          <div className="st-row">
+            <label htmlFor="agent-idle-timeout">
+              {t("st.agent.idleTimeout")}
+            </label>
+            <div className="st-input-group">
+              <input
+                id="agent-idle-timeout"
+                className="ds-input"
+                type="number"
+                min={0}
+                max={240}
+                step={1}
+                value={settings.agentIdleTimeoutMinutes}
+                onChange={(e) =>
+                  set({
+                    agentIdleTimeoutMinutes: clampAgentIdleTimeout(
+                      Number(e.target.value)
+                    ),
+                  })
+                }
+              />
+            </div>
+          </div>
+          <div className="st-hint">{t("st.agent.idleTimeoutHint")}</div>
+
+          <div className="st-row">
+            <label htmlFor="agent-default-mode">
+              {t("st.agent.defaultMode")}
+            </label>
+            <select
+              id="agent-default-mode"
+              className="ds-select"
+              value={settings.agentMode}
+              onChange={(e) =>
+                set({
+                  agentMode: e.target.value === "ask" ? "ask" : "agent",
+                })
+              }
+            >
+              <option value="agent">{t("agent.mode.agent")}</option>
+              <option value="ask">{t("agent.mode.ask")}</option>
+            </select>
+          </div>
+          <div className="st-hint">{t("st.agent.defaultModeHint")}</div>
+
+          <div className="st-row st-row--col">
+            <label>{t("st.agent.installDir")}</label>
+            <div className="st-input-group st-input-group--wide">
+              <input
+                className="ds-input"
+                value={harnessInstallDir}
+                placeholder={
+                  harnessSettings?.installDir ?? t("st.agent.installDirPh")
+                }
+                spellCheck={false}
+                onChange={(e) => setHarnessInstallDir(e.target.value)}
+              />
+              <button
+                className="ds-btn ds-btn--secondary ds-btn--sm"
+                type="button"
+                onClick={() => void chooseHarnessInstallDir()}
+              >
+                {t("st.chooseDir")}
+              </button>
+              <button
+                className="ds-btn ds-btn--brand ds-btn--sm"
+                type="button"
+                disabled={savingHarnessDir}
+                onClick={() => void saveHarnessInstallDir()}
+              >
+                {savingHarnessDir ? t("st.saving") : t("st.agent.saveDir")}
+              </button>
+            </div>
+            <div className="st-hint">{t("st.agent.installDirHint")}</div>
+            {harnessSettings?.defaultPlugin && (
+              <div className="st-hint">
+                {t("st.agent.defaultPlugin", {
+                  id: harnessSettings.defaultPlugin,
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="st-row">
+            <label>{t("st.agent.harness")}</label>
+            <div className="st-actions">
+              <button
+                className="ds-btn ds-btn--secondary ds-btn--sm"
+                type="button"
+                disabled={harnessLoading}
+                onClick={() => void refreshHarnessPlugins()}
+              >
+                <Icon name="refresh" size={13} />
+                {harnessLoading
+                  ? t("st.agent.refreshing")
+                  : t("st.agent.refresh")}
+              </button>
+              <button
+                className="ds-btn ds-btn--secondary ds-btn--sm"
+                type="button"
+                disabled={importingHarness}
+                onClick={() => void importHarnessPlugin()}
+              >
+                <Icon name="folder" size={13} />
+                {importingHarness
+                  ? t("st.agent.importing")
+                  : t("st.agent.importPlugin")}
+              </button>
+              <button
+                className="ds-btn ds-btn--secondary ds-btn--sm"
+                type="button"
+                disabled={importingHarness}
+                onClick={() => void importHarnessZip()}
+              >
+                <Icon name="folder" size={13} />
+                {importingHarness
+                  ? t("st.agent.importing")
+                  : t("st.agent.importZip")}
+              </button>
+            </div>
+          </div>
+
+          {harnessLoading && harnessPlugins.length === 0 ? (
+            <div className="st-hint">{t("st.agent.loading")}</div>
+          ) : harnessPlugins.length === 0 ? (
+            <div className="st-hint">{t("st.agent.noPlugins")}</div>
+          ) : (
+            <div className="st-harness-list">
+              {harnessPlugins.map((plugin) => {
+                const draft = harnessPathDrafts[plugin.id] ?? "";
+                const saving = savingHarnessPath === plugin.id;
+                return (
+                  <div className="st-harness-card" key={plugin.id}>
+                    <div className="st-harness-card__head">
+                      <div className="st-harness-card__title">
+                        <span>{plugin.name}</span>
+                        <span className="st-kbd">{plugin.id}</span>
+                      </div>
+                      <div className="st-harness-card__tags">
+                        <span
+                          className={
+                            "ds-tag " +
+                            (plugin.installed
+                              ? "ds-tag--success"
+                              : "ds-tag--neutral")
+                          }
+                        >
+                          {plugin.installed
+                            ? t("st.agent.installed")
+                            : t("st.agent.notInstalled")}
+                        </span>
+                        {plugin.installed && (
+                          <span
+                            className={
+                              "ds-tag " +
+                              (plugin.compatible
+                                ? "ds-tag--success"
+                                : "ds-tag--warning")
+                            }
+                          >
+                            {plugin.compatible
+                              ? t("st.agent.compatible")
+                              : t("st.agent.incompatible")}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="st-harness-card__meta">
+                      <span>
+                        {t("st.agent.pluginMeta", {
+                          v: plugin.pluginVersion,
+                          license: plugin.license,
+                        })}
+                      </span>
+                      <span>
+                        {t("st.agent.minVersion", {
+                          v: plugin.minVersion,
+                        })}
+                      </span>
+                      <span>
+                        {t("st.agent.compatRange", {
+                          v: plugin.supportedVersionRange,
+                        })}
+                      </span>
+                    </div>
+
+                    {plugin.detectedPath && (
+                      <div className="st-harness-card__path">
+                        <span>{t("st.agent.detectedPath")}</span>
+                        <code title={plugin.detectedPath}>
+                          {plugin.detectedPath}
+                        </code>
+                      </div>
+                    )}
+                    {plugin.detectedVersion && (
+                      <div className="st-harness-card__path">
+                        <span>{t("st.agent.detectedVersion")}</span>
+                        <code>{plugin.detectedVersion}</code>
+                      </div>
+                    )}
+                    {plugin.source && (
+                      <div className="st-harness-card__path">
+                        <span>{t("st.agent.source")}</span>
+                        <code>{harnessSourceLabel(plugin.source)}</code>
+                      </div>
+                    )}
+                    {plugin.error && (
+                      <div className="st-hint st-hint--error">
+                        {t("st.agent.error")}: {plugin.error}
+                      </div>
+                    )}
+                    {plugin.warning && !plugin.error && (
+                      <div className="st-hint">
+                        {t("st.agent.warning")}: {plugin.warning}
+                      </div>
+                    )}
+                    {!plugin.installed && (
+                      <div className="st-hint">
+                        {plugin.installHint || t("st.agent.installHint")}
+                      </div>
+                    )}
+
+                    {plugin.installed &&
+                      plugin.downloadSupported &&
+                      !plugin.compatible && (
+                        <div className="st-harness-install">
+                          {installingHarness === plugin.id ? (
+                            <>
+                              <div className="st-harness-progress">
+                                <span>
+                                  {harnessProgress &&
+                                  harnessProgress.pluginId === plugin.id
+                                    ? installProgressLabel(harnessProgress)
+                                    : t("st.agent.phase.downloading")}
+                                </span>
+                                <button
+                                  className="ds-btn ds-btn--tertiary ds-btn--sm"
+                                  type="button"
+                                  onClick={() =>
+                                    void cancelHarnessInstall(plugin.id)
+                                  }
+                                >
+                                  {t("st.agent.cancelInstall")}
+                                </button>
+                              </div>
+                              <progress
+                                className="st-harness-progress__bar"
+                                max={
+                                  harnessProgress?.total &&
+                                  harnessProgress.total > 0
+                                    ? harnessProgress.total
+                                    : 1
+                                }
+                                value={
+                                  harnessProgress?.phase === "downloading"
+                                    ? harnessProgress.downloaded
+                                    : harnessProgress
+                                      ? harnessProgress.total
+                                      : 0
+                                }
+                              />
+                            </>
+                          ) : (
+                            <button
+                              className="ds-btn ds-btn--brand ds-btn--sm"
+                              type="button"
+                              disabled={!!installingHarness}
+                              onClick={() => void installHarnessBinary(plugin)}
+                            >
+                              <Icon name="download" size={13} />
+                              {plugin.detectedPath
+                                ? t("st.agent.repairHarness")
+                                : t("st.agent.downloadHarness")}
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                    {plugin.downloadSupported && (
+                      <div className="st-harness-install">
+                        <button
+                          className="ds-btn ds-btn--secondary ds-btn--sm"
+                          type="button"
+                          disabled={checkingHarnessUpdate === plugin.id}
+                          onClick={() => void checkHarnessUpdate(plugin)}
+                        >
+                          <Icon name="refresh" size={13} />
+                          {checkingHarnessUpdate === plugin.id
+                            ? t("st.agent.checkingUpdate")
+                            : t("st.agent.checkUpdate")}
+                        </button>
+                        {harnessUpdates[plugin.id] && (
+                          <span className="st-hint">
+                            {harnessUpdates[plugin.id].updateAvailable
+                              ? t("st.agent.updateAvailable", {
+                                  v:
+                                    harnessUpdates[plugin.id].latestVersion ??
+                                    "",
+                                })
+                              : t("st.agent.upToDate")}
+                          </span>
+                        )}
+                        {harnessUpdates[plugin.id]?.updateAvailable &&
+                          (installingHarness === plugin.id ? (
+                            <span className="st-hint">
+                              {harnessProgress &&
+                              harnessProgress.pluginId === plugin.id
+                                ? installProgressLabel(harnessProgress)
+                                : t("st.agent.phase.downloading")}
+                            </span>
+                          ) : (
+                            <button
+                              className="ds-btn ds-btn--brand ds-btn--sm"
+                              type="button"
+                              disabled={!!installingHarness}
+                              onClick={() => void installHarnessBinary(plugin)}
+                            >
+                              <Icon name="download" size={13} />
+                              {t("st.agent.updateHarness")}
+                            </button>
+                          ))}
+                      </div>
+                    )}
+
+                    {plugin.managedVersions.length > 0 && (
+                      <div className="st-harness-card__path-row">
+                        <label htmlFor={`harness-version-${plugin.id}`}>
+                          {t("st.agent.installedVersions")}
+                        </label>
+                        <select
+                          id={`harness-version-${plugin.id}`}
+                          className="ds-input"
+                          value={plugin.fixedVersion ?? ""}
+                          disabled={savingHarnessVersion === plugin.id}
+                          onChange={(e) =>
+                            void setHarnessVersion(plugin, e.target.value)
+                          }
+                        >
+                          <option value="">{t("st.agent.autoVersion")}</option>
+                          {plugin.managedVersions.map((version) => (
+                            <option key={version} value={version}>
+                              {version}
+                              {version === plugin.activeVersion
+                                ? ` · ${t("st.agent.activeVersion")}`
+                                : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {plugin.installed && plugin.canRollback && (
+                      <div className="st-harness-install">
+                        <button
+                          className="ds-btn ds-btn--secondary ds-btn--sm"
+                          type="button"
+                          disabled={rollingBackHarness}
+                          onClick={() => void rollbackHarnessPlugin(plugin)}
+                        >
+                          <Icon name="refresh" size={13} />
+                          {t("st.agent.rollbackPlugin")}
+                        </button>
+                      </div>
+                    )}
+
+                    {plugin.installed && (
+                      <div className="st-harness-install">
+                        <button
+                          className="ds-btn ds-btn--danger-subtle ds-btn--sm"
+                          type="button"
+                          disabled={removingHarness === plugin.id}
+                          onClick={() => void removeHarnessPlugin(plugin)}
+                        >
+                          {removingHarness === plugin.id
+                            ? t("st.saving")
+                            : t("st.agent.removePlugin")}
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="st-harness-card__path-row">
+                      <label htmlFor={`harness-path-${plugin.id}`}>
+                        {t("st.agent.manualPath")}
+                      </label>
+                      <div className="st-input-group st-input-group--wide">
+                        <input
+                          id={`harness-path-${plugin.id}`}
+                          className="ds-input"
+                          value={draft}
+                          placeholder={
+                            plugin.detectedPath ||
+                            t("st.agent.manualPathPh")
+                          }
+                          spellCheck={false}
+                          onChange={(e) =>
+                            setHarnessPathDrafts((prev) => ({
+                              ...prev,
+                              [plugin.id]: e.target.value,
+                            }))
+                          }
+                        />
+                        <button
+                          className="ds-btn ds-btn--secondary ds-btn--sm"
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void saveHarnessPath(plugin)}
+                        >
+                          {t("st.agent.savePath")}
+                        </button>
+                        <button
+                          className="ds-btn ds-btn--tertiary ds-btn--sm"
+                          type="button"
+                          disabled={
+                            saving ||
+                            (draft.trim().length === 0 &&
+                              plugin.source !== "manual")
+                          }
+                          onClick={() => void saveHarnessPath(plugin, true)}
+                        >
+                          {t("st.agent.clearPath")}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="st-hint">{t("st.agent.autoDownloadLater")}</div>
         </div>
 
         <div className="ds-card st-section st-section--update" data-cat="update">

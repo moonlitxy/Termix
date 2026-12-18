@@ -1,14 +1,39 @@
 use rusqlite::{params, Connection};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use crate::models::{
-    CommandHistory, ForwardRule, ForwardRuleInput, Group, GroupInput, Session, SessionInput,
-    Snippet, SnippetInput,
+    AgentAuditEntry, AgentHistoryMessage, AgentHistoryRecord, AgentHistorySaveInput,
+    AgentHistorySession, AgentHistoryToolCall, CommandHistory, ForwardRule, ForwardRuleInput,
+    Group, GroupInput, Session, SessionInput, Snippet, SnippetInput,
 };
 
+#[derive(Clone)]
 pub struct Db {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredHarnessPlugin {
+    pub id: String,
+    pub plugin_version: String,
+    pub protocol: String,
+    pub adapter_path: String,
+    pub source: String,
+    pub enabled: bool,
+    pub installed_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredHarnessInstallation {
+    pub id: String,
+    pub plugin_id: String,
+    pub harness_version: String,
+    pub platform: String,
+    pub absolute_path: String,
+    pub sha256: String,
+    pub active: bool,
+    pub installed_at: i64,
 }
 
 impl Db {
@@ -48,11 +73,77 @@ impl Db {
             CREATE TABLE IF NOT EXISTS host_keys (
                 host_port TEXT PRIMARY KEY, host TEXT NOT NULL, port INTEGER NOT NULL,
                 fingerprint TEXT NOT NULL, trusted_at INTEGER
-            );",
+            );
+            CREATE TABLE IF NOT EXISTS harness_plugins (
+                id TEXT PRIMARY KEY,
+                plugin_version TEXT NOT NULL,
+                protocol TEXT NOT NULL,
+                adapter_path TEXT NOT NULL,
+                source TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                installed_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS harness_installations (
+                id TEXT PRIMARY KEY,
+                plugin_id TEXT NOT NULL,
+                harness_version TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                absolute_path TEXT NOT NULL,
+                sha256 TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 0,
+                installed_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agent_sessions (
+                id TEXT PRIMARY KEY,
+                connection_id TEXT NOT NULL,
+                harness_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agent_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_agent_messages_session
+                ON agent_messages(session_id, id);
+            CREATE TABLE IF NOT EXISTS agent_tool_calls (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                turn_id TEXT NOT NULL,
+                call_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                arguments TEXT NOT NULL,
+                status TEXT NOT NULL,
+                output TEXT,
+                truncated INTEGER NOT NULL DEFAULT 0,
+                duration_ms INTEGER,
+                error TEXT,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_agent_tool_calls_session
+                ON agent_tool_calls(session_id, id);
+            CREATE TABLE IF NOT EXISTS agent_audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                turn_id TEXT,
+                tool_name TEXT NOT NULL,
+                arguments TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                result TEXT NOT NULL,
+                output TEXT,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_agent_audit_session
+                ON agent_audit_log(session_id, id);
+            ",
         )
         .map_err(|e| e.to_string())?;
         let db = Self {
-            conn: Mutex::new(conn),
+            conn: Arc::new(Mutex::new(conn)),
         };
         // 存量库兼容：为旧版本建的 sessions 表补认证三件套字段
         db.ensure_session_auth_columns()?;
@@ -60,7 +151,19 @@ impl Db {
         db.migrate_snippet_groups()?;
         db.deduplicate_snippet_groups()?;
         db.deduplicate_snippets()?;
+        db.remove_legacy_agent_settings()?;
         Ok(db)
+    }
+
+    fn remove_legacy_agent_settings(&self) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "DELETE FROM app_settings
+             WHERE key IN ('agent_api_key','agent_base_url','agent_model','agent_proxy')",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     /// 通过 SQLite VACUUM INTO 生成一致性快照，供切换数据目录使用。
@@ -622,6 +725,397 @@ impl Db {
         Ok(())
     }
 
+    pub fn upsert_harness_plugin(&self, plugin: &StoredHarnessPlugin) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "INSERT INTO harness_plugins
+             (id, plugin_version, protocol, adapter_path, source, enabled, installed_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               plugin_version = excluded.plugin_version,
+               protocol = excluded.protocol,
+               adapter_path = excluded.adapter_path,
+               source = excluded.source,
+               installed_at = excluded.installed_at",
+            params![
+                plugin.id,
+                plugin.plugin_version,
+                plugin.protocol,
+                plugin.adapter_path,
+                plugin.source,
+                if plugin.enabled { 1 } else { 0 },
+                plugin.installed_at,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_harness_plugins(&self) -> Result<Vec<StoredHarnessPlugin>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut stmt = c
+            .prepare(
+                "SELECT id, plugin_version, protocol, adapter_path, source, enabled, installed_at
+                 FROM harness_plugins ORDER BY id",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(StoredHarnessPlugin {
+                    id: row.get(0)?,
+                    plugin_version: row.get(1)?,
+                    protocol: row.get(2)?,
+                    adapter_path: row.get(3)?,
+                    source: row.get(4)?,
+                    enabled: row.get::<_, i64>(5)? != 0,
+                    installed_at: row.get(6)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn remove_harness_plugin(&self, id: &str) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("DELETE FROM harness_plugins WHERE id=?", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// 记录底层 Harness 安装，并把同插件的其它安装记录标为非激活。
+    pub fn upsert_harness_installation(
+        &self,
+        installation: &StoredHarnessInstallation,
+    ) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "UPDATE harness_installations SET active = 0 WHERE plugin_id = ?",
+            params![installation.plugin_id],
+        )
+        .map_err(|e| e.to_string())?;
+        c.execute(
+            "INSERT INTO harness_installations
+             (id, plugin_id, harness_version, platform, absolute_path, sha256, active, installed_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               plugin_id = excluded.plugin_id,
+               harness_version = excluded.harness_version,
+               platform = excluded.platform,
+               absolute_path = excluded.absolute_path,
+               sha256 = excluded.sha256,
+               active = excluded.active,
+               installed_at = excluded.installed_at",
+            params![
+                installation.id,
+                installation.plugin_id,
+                installation.harness_version,
+                installation.platform,
+                installation.absolute_path,
+                installation.sha256,
+                if installation.active { 1 } else { 0 },
+                installation.installed_at,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_harness_installations(
+        &self,
+        plugin_id: &str,
+    ) -> Result<Vec<StoredHarnessInstallation>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut stmt = c
+            .prepare(
+                "SELECT id, plugin_id, harness_version, platform, absolute_path, sha256,
+                        active, installed_at
+                 FROM harness_installations WHERE plugin_id = ?
+                 ORDER BY active DESC, installed_at DESC, id DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![plugin_id], |row| {
+                Ok(StoredHarnessInstallation {
+                    id: row.get(0)?,
+                    plugin_id: row.get(1)?,
+                    harness_version: row.get(2)?,
+                    platform: row.get(3)?,
+                    absolute_path: row.get(4)?,
+                    sha256: row.get(5)?,
+                    active: row.get::<_, i64>(6)? != 0,
+                    installed_at: row.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn list_agent_history(&self, limit: usize) -> Result<Vec<AgentHistorySession>, String> {
+        let limit = limit.clamp(1, 200) as i64;
+        let c = self.conn.lock().unwrap();
+        let mut stmt = c
+            .prepare(
+                "SELECT s.id, s.connection_id, s.harness_id, s.title, s.created_at,
+                        s.updated_at,
+                        (SELECT COUNT(*) FROM agent_messages m WHERE m.session_id = s.id)
+                 FROM agent_sessions s
+                 ORDER BY s.updated_at DESC
+                 LIMIT ?",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit], |row| {
+                Ok(AgentHistorySession {
+                    id: row.get(0)?,
+                    connection_id: row.get(1)?,
+                    harness_id: row.get(2)?,
+                    title: row.get(3)?,
+                    created_at: row.get(4)?,
+                    updated_at: row.get(5)?,
+                    message_count: row.get::<_, i64>(6)?.max(0) as usize,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn load_agent_history(&self, id: &str) -> Result<Option<AgentHistoryRecord>, String> {
+        let c = self.conn.lock().unwrap();
+        let session = match c.query_row(
+            "SELECT id, connection_id, harness_id, title, created_at, updated_at
+             FROM agent_sessions WHERE id = ?",
+            params![id],
+            |row| {
+                Ok(AgentHistoryRecord {
+                    id: row.get(0)?,
+                    connection_id: row.get(1)?,
+                    harness_id: row.get(2)?,
+                    title: row.get(3)?,
+                    created_at: row.get(4)?,
+                    updated_at: row.get(5)?,
+                    message_count: 0,
+                    messages: Vec::new(),
+                    tool_calls: Vec::new(),
+                })
+            },
+        ) {
+            Ok(record) => record,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        let mut messages = Vec::new();
+        {
+            let mut stmt = c
+                .prepare(
+                    "SELECT role, content, created_at FROM agent_messages
+                     WHERE session_id = ? ORDER BY id",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![id], |row| {
+                    Ok(AgentHistoryMessage {
+                        role: row.get(0)?,
+                        content: row.get(1)?,
+                        created_at: row.get(2)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                messages.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+        let mut tool_calls = Vec::new();
+        {
+            let mut stmt = c
+                .prepare(
+                    "SELECT turn_id, call_id, name, arguments, status, output, truncated,
+                            duration_ms, error
+                     FROM agent_tool_calls WHERE session_id = ? ORDER BY id",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![id], |row| {
+                    let arguments_text: String = row.get(3)?;
+                    Ok(AgentHistoryToolCall {
+                        turn_id: row.get(0)?,
+                        call_id: row.get(1)?,
+                        name: row.get(2)?,
+                        arguments: serde_json::from_str(&arguments_text)
+                            .unwrap_or(serde_json::Value::Null),
+                        status: row.get(4)?,
+                        output: row.get(5)?,
+                        truncated: row.get::<_, i64>(6)? != 0,
+                        duration_ms: row
+                            .get::<_, Option<i64>>(7)?
+                            .map(|value| value.max(0) as u64),
+                        error: row.get(8)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                tool_calls.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+        Ok(Some(AgentHistoryRecord {
+            message_count: messages.len(),
+            messages,
+            tool_calls,
+            ..session
+        }))
+    }
+
+    pub fn save_agent_history(&self, input: &AgentHistorySaveInput) -> Result<(), String> {
+        if input.id.trim().is_empty() {
+            return Err("Agent 历史 ID 不能为空".into());
+        }
+        let now = now_ms();
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO agent_sessions
+             (id, connection_id, harness_id, title, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               connection_id = excluded.connection_id,
+               harness_id = excluded.harness_id,
+               title = excluded.title,
+               updated_at = excluded.updated_at",
+            params![
+                input.id,
+                input.connection_id,
+                input.harness_id,
+                input.title,
+                now,
+                now,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM agent_messages WHERE session_id = ?",
+            params![input.id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM agent_tool_calls WHERE session_id = ?",
+            params![input.id],
+        )
+        .map_err(|e| e.to_string())?;
+        for message in &input.messages {
+            let created_at = message
+                .created_at
+                .filter(|value| *value > 0)
+                .unwrap_or(now);
+            tx.execute(
+                "INSERT INTO agent_messages (session_id, role, content, created_at)
+                 VALUES (?, ?, ?, ?)",
+                params![input.id, message.role, message.content, created_at],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        for tool_call in &input.tool_calls {
+            let arguments =
+                serde_json::to_string(&tool_call.arguments).unwrap_or_else(|_| "{}".into());
+            tx.execute(
+                "INSERT INTO agent_tool_calls
+                 (session_id, turn_id, call_id, name, arguments, status, output, truncated,
+                  duration_ms, error, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params![
+                    input.id,
+                    tool_call.turn_id,
+                    tool_call.call_id,
+                    tool_call.name,
+                    arguments,
+                    tool_call.status,
+                    tool_call.output,
+                    if tool_call.truncated { 1 } else { 0 },
+                    tool_call.duration_ms.map(|value| value as i64),
+                    tool_call.error,
+                    now,
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    pub fn delete_agent_history(&self, id: &str) -> Result<(), String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM agent_messages WHERE session_id = ?",
+            params![id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM agent_tool_calls WHERE session_id = ?",
+            params![id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM agent_sessions WHERE id = ?", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    /// 追加一条写操作审计记录。
+    ///
+    /// 契约：`arguments` 与 `output` 必须由调用方完成脱敏 / 截断后再传入。
+    pub fn append_agent_audit(&self, entry: &AgentAuditEntry) -> Result<(), String> {
+        let arguments = serde_json::to_string(&entry.arguments).unwrap_or_else(|_| "{}".into());
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "INSERT INTO agent_audit_log
+             (session_id, turn_id, tool_name, arguments, decision, result, output, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                entry.session_id,
+                entry.turn_id,
+                entry.tool_name,
+                arguments,
+                entry.decision,
+                entry.result,
+                entry.output,
+                entry.created_at,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// 按会话查询最近的写操作审计记录，返回顺序为 id 降序（最近在前）。
+    pub fn list_agent_audit(&self, session_id: &str, limit: usize) -> Result<Vec<AgentAuditEntry>, String> {
+        let limit = limit.clamp(1, 500) as i64;
+        let c = self.conn.lock().unwrap();
+        let mut stmt = c
+            .prepare(
+                "SELECT id, session_id, turn_id, tool_name, arguments, decision, result,
+                        output, created_at
+                 FROM agent_audit_log WHERE session_id = ?
+                 ORDER BY id DESC LIMIT ?",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![session_id, limit], |row| {
+                let arguments_text: String = row.get(4)?;
+                Ok(AgentAuditEntry {
+                    id: row.get(0)?,
+                    session_id: row.get(1)?,
+                    turn_id: row.get(2)?,
+                    tool_name: row.get(3)?,
+                    arguments: serde_json::from_str(&arguments_text)
+                        .unwrap_or(serde_json::Value::Null),
+                    decision: row.get(5)?,
+                    result: row.get(6)?,
+                    output: row.get(7)?,
+                    created_at: row.get(8)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())
+    }
+
     // ---- 主机密钥（TOFU：首次信任后校验指纹） ----
 
     /// 查询已信任的主机密钥指纹；未信任返回 None。
@@ -801,6 +1295,182 @@ mod tests {
         assert!(db.get_setting("master_salt").is_none());
         assert!(db.get_setting("master_verify").is_none());
         assert_eq!(db.list_sessions().unwrap()[0].name, "a2");
+    }
+
+    #[test]
+    fn legacy_agent_model_settings_are_removed() {
+        let db = test_db();
+        for key in [
+            "agent_api_key",
+            "agent_base_url",
+            "agent_model",
+            "agent_proxy",
+            "harness_install_dir",
+        ] {
+            db.set_setting(key, "value").unwrap();
+        }
+        db.remove_legacy_agent_settings().unwrap();
+        for key in ["agent_api_key", "agent_base_url", "agent_model", "agent_proxy"] {
+            assert!(db.get_setting(key).is_none(), "{key} should be removed");
+        }
+        assert_eq!(
+            db.get_setting("harness_install_dir").as_deref(),
+            Some("value")
+        );
+    }
+
+    #[test]
+    fn harness_plugin_records_roundtrip_and_preserve_enabled() {
+        let db = test_db();
+        let mut record = StoredHarnessPlugin {
+            id: "opencode".into(),
+            plugin_version: "1.0.0".into(),
+            protocol: "termix-harness-v1".into(),
+            adapter_path: "/tmp/adapter".into(),
+            source: "managed".into(),
+            enabled: false,
+            installed_at: 10,
+        };
+        db.upsert_harness_plugin(&record).unwrap();
+        record.plugin_version = "1.0.1".into();
+        record.enabled = true;
+        record.installed_at = 20;
+        db.upsert_harness_plugin(&record).unwrap();
+        let rows = db.list_harness_plugins().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].plugin_version, "1.0.1");
+        assert!(!rows[0].enabled);
+        assert_eq!(rows[0].installed_at, 20);
+        db.remove_harness_plugin("opencode").unwrap();
+        assert!(db.list_harness_plugins().unwrap().is_empty());
+    }
+
+    #[test]
+    fn harness_installation_records_mark_only_latest_active() {
+        let db = test_db();
+        let mut record = StoredHarnessInstallation {
+            id: "opencode:darwin-arm64:2.5.0".into(),
+            plugin_id: "opencode".into(),
+            harness_version: "2.5.0".into(),
+            platform: "darwin-arm64".into(),
+            absolute_path: "/tmp/harnesses/opencode/2.5.0/bin/opencode".into(),
+            sha256: format!("sha256:{}", "a".repeat(64)),
+            active: true,
+            installed_at: 10,
+        };
+        db.upsert_harness_installation(&record).unwrap();
+        record.id = "opencode:darwin-arm64:2.6.0".into();
+        record.harness_version = "2.6.0".into();
+        record.absolute_path = "/tmp/harnesses/opencode/2.6.0/bin/opencode".into();
+        record.sha256 = format!("sha256:{}", "b".repeat(64));
+        record.installed_at = 20;
+        db.upsert_harness_installation(&record).unwrap();
+
+        let rows = db.list_harness_installations("opencode").unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].active);
+        assert_eq!(rows[0].harness_version, "2.6.0");
+        assert!(!rows[1].active);
+        assert_eq!(rows[1].harness_version, "2.5.0");
+        assert!(db.list_harness_installations("codex").unwrap().is_empty());
+    }
+
+    #[test]
+    fn agent_history_roundtrip_list_and_delete() {
+        let db = test_db();
+        let input = AgentHistorySaveInput {
+            id: "history-1".into(),
+            connection_id: "conn-1".into(),
+            harness_id: "codex".into(),
+            title: "检查服务器".into(),
+            messages: vec![
+                crate::models::AgentHistoryMessageInput {
+                    role: "user".into(),
+                    content: "检查磁盘".into(),
+                    created_at: Some(100),
+                },
+                crate::models::AgentHistoryMessageInput {
+                    role: "assistant".into(),
+                    content: "磁盘正常".into(),
+                    created_at: Some(200),
+                },
+            ],
+            tool_calls: vec![AgentHistoryToolCall {
+                turn_id: "turn-1".into(),
+                call_id: "call-1".into(),
+                name: "get_system_info".into(),
+                arguments: serde_json::json!({}),
+                status: "ok".into(),
+                output: Some("uname".into()),
+                truncated: false,
+                duration_ms: Some(12),
+                error: None,
+            }],
+        };
+        db.save_agent_history(&input).unwrap();
+        let list = db.list_agent_history(30).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].message_count, 2);
+        let record = db.load_agent_history("history-1").unwrap().unwrap();
+        assert_eq!(record.messages.len(), 2);
+        assert_eq!(record.messages[1].content, "磁盘正常");
+        assert_eq!(record.tool_calls.len(), 1);
+        assert_eq!(record.tool_calls[0].name, "get_system_info");
+        assert_eq!(record.tool_calls[0].duration_ms, Some(12));
+
+        let mut updated = input;
+        updated.title = "更新后的标题".into();
+        updated.messages.truncate(1);
+        db.save_agent_history(&updated).unwrap();
+        let record = db.load_agent_history("history-1").unwrap().unwrap();
+        assert_eq!(record.title, "更新后的标题");
+        assert_eq!(record.messages.len(), 1);
+        assert_eq!(record.tool_calls.len(), 1);
+
+        db.delete_agent_history("history-1").unwrap();
+        assert!(db.load_agent_history("history-1").unwrap().is_none());
+        assert!(db.list_agent_history(30).unwrap().is_empty());
+    }
+
+    #[test]
+    fn agent_audit_log_roundtrip_and_limit() {
+        let db = test_db();
+        let make_entry = |session: &str, tool: &str, seq: i64| AgentAuditEntry {
+            id: None,
+            session_id: session.into(),
+            turn_id: Some(format!("turn-{seq}")),
+            tool_name: tool.into(),
+            arguments: serde_json::json!({ "path": "/etc/hosts" }),
+            decision: "allow_once".into(),
+            result: "ok".into(),
+            output: Some("已脱敏的输出".into()),
+            created_at: 1000 + seq,
+        };
+        db.append_agent_audit(&make_entry("session-1", "write_file", 1))
+            .unwrap();
+        db.append_agent_audit(&make_entry("session-1", "write_file", 2))
+            .unwrap();
+        db.append_agent_audit(&make_entry("session-2", "write_file", 3))
+            .unwrap();
+
+        let all = db.list_agent_audit("session-1", 10).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].tool_name, "write_file");
+        assert_eq!(all[0].decision, "allow_once");
+        assert_eq!(all[0].result, "ok");
+        assert_eq!(all[0].output.as_deref(), Some("已脱敏的输出"));
+        assert_eq!(all[0].arguments, serde_json::json!({ "path": "/etc/hosts" }));
+        assert_eq!(all[0].created_at, 1002);
+        assert_eq!(all[0].turn_id.as_deref(), Some("turn-2"));
+        assert!(all[0].id.is_some());
+        // 返回顺序为 id 降序：最近写入的在前
+        assert!(all[0].id.unwrap() > all[1].id.unwrap());
+
+        // limit 生效
+        assert_eq!(db.list_agent_audit("session-1", 1).unwrap().len(), 1);
+        // 不同会话隔离
+        assert_eq!(db.list_agent_audit("session-2", 10).unwrap().len(), 1);
+        assert_eq!(db.list_agent_audit("missing", 10).unwrap().len(), 0);
     }
 
     #[test]

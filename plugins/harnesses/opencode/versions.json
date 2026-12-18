@@ -1,0 +1,42 @@
+{
+  "harness": "opencode",
+  "versions": [
+    {
+      "version": "2.6.0",
+      "platforms": {
+        "darwin-arm64": {
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.0/opencode-darwin-arm64.zip",
+          "sha256": "sha256:e77676b026cac06f8a9866ba9dbc60faaf6146320113cffb173e966a2f4c2ea5",
+          "size": 111213907,
+          "archive": "zip",
+          "binary": "opencode",
+          "files": ["opencode"]
+        },
+        "darwin-x64": {
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.0/opencode-darwin-x64.zip",
+          "sha256": "sha256:c3cbd90451155d45bef3cc5f3ff55bc40d7c3fded988ef08dfc3a0a1b2256f31",
+          "size": 111445867,
+          "archive": "zip",
+          "binary": "opencode",
+          "files": ["opencode"]
+        },
+        "windows-x64": {
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.0/opencode-windows-x64.zip",
+          "sha256": "sha256:c07d567c7578900582e67ebcedb9d842316036c85275738d10a451e0c9f4cdb0",
+          "size": 128683235,
+          "archive": "zip",
+          "binary": "opencode.exe",
+          "files": ["opencode.exe"]
+        },
+        "windows-arm64": {
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.0/opencode-windows-arm64.zip",
+          "sha256": "sha256:ded234cb8413cb3e6a9f08e27742b6e6a139860059997bbc0a472d752ee510a6",
+          "size": 121356492,
+          "archive": "zip",
+          "binary": "opencode.exe",
+          "files": ["opencode.exe"]
+        }
+      }
+    }
+  ]
+}

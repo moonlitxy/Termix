@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import { useApp } from "./store/app";
@@ -27,6 +28,7 @@ import { GlobalTooltip } from "./components/GlobalTooltip";
 import { FeedbackHost } from "./components/FeedbackHost";
 import { CommandPalette } from "./components/CommandPalette";
 import { AuthPromptHost } from "./components/AuthPromptHost";
+import { AgentPanel } from "./components/AgentPanel";
 import { Icon } from "./components/Icon";
 import {
   ipc,
@@ -44,6 +46,11 @@ import { useUpdate } from "./store/update";
 import { confirmDialog, toast } from "./store/feedback";
 import { selectWorkspaceTargetTab } from "./lib/workspaceTarget";
 import { sftpRatioFromDrag, sftpSideRatioFromDrag } from "./lib/sftpLayout";
+import {
+  agentBottomRatioFromDrag,
+  agentSideRatioFromDrag,
+  defaultAgentRatio,
+} from "./lib/agentLayout";
 import {
   applyAppearance,
   loadSettings,
@@ -138,7 +145,14 @@ export default function App() {
   const sftpPanelPosition = useApp((s) => s.sftpPanelPosition);
   const sidebarCollapsed = useApp((s) => s.sidebarCollapsed);
   const sftpContext = useApp((s) => s.sftpContext);
+  const agentPanelOpen = useApp((s) => s.agentPanelOpen);
+  const agentDockPosition = useApp((s) => s.agentDockPosition);
+  const agentLeftRatio = useApp((s) => s.agentLeftRatio);
+  const agentRightRatio = useApp((s) => s.agentRightRatio);
+  const agentBottomRatio = useApp((s) => s.agentBottomRatio);
+  const setAgentRatio = useApp((s) => s.setAgentRatio);
   const stackRef = useRef<HTMLDivElement>(null);
+  const agentLayoutRef = useRef<HTMLDivElement>(null);
   const closePromptRef = useRef(false);
   const dragStateRef = useRef<
     | {
@@ -161,6 +175,25 @@ export default function App() {
     | null
   >(null);
   const [panelResizing, setPanelResizing] = useState(false);
+  const [agentResizing, setAgentResizing] = useState(false);
+  const [agentDragRatio, setAgentDragRatio] = useState<number | null>(null);
+  const agentDragRatioRef = useRef<number | null>(null);
+  const agentDragRef = useRef<
+    | {
+        orientation: "vertical";
+        startPanelWidth: number;
+        startMainWidth: number;
+        startX: number;
+        side: "left" | "right";
+      }
+    | {
+        orientation: "horizontal";
+        startPanelHeight: number;
+        startMainHeight: number;
+        startY: number;
+      }
+    | null
+  >(null);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [sftpRatio, setSftpRatio] = useState(() =>
     Math.min(0.8, Math.max(0.15, loadSettings().sftpPanelRatio || 0.4))
@@ -283,6 +316,85 @@ export default function App() {
       saveSettings({ ...loadSettings(), sftpPanelSideRatio: ratio });
       return ratio;
     });
+  };
+
+  const currentAgentRatio =
+    agentDockPosition === "left"
+      ? agentLeftRatio
+      : agentDockPosition === "bottom"
+        ? agentBottomRatio
+        : agentRightRatio;
+  const visibleAgentRatio = agentDragRatio ?? currentAgentRatio;
+
+  const startAgentResize = (e: React.PointerEvent) => {
+    const layout = agentLayoutRef.current;
+    if (!layout || !agentPanelOpen) return;
+    const panel = layout.querySelector<HTMLElement>(".workspace-agent-panel");
+    const main = layout.querySelector<HTMLElement>(".workspace");
+    if (!panel || !main) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setAgentResizing(true);
+    if (agentDockPosition === "bottom") {
+      agentDragRef.current = {
+        orientation: "horizontal",
+        startPanelHeight: panel.getBoundingClientRect().height,
+        startMainHeight: main.getBoundingClientRect().height,
+        startY: e.clientY,
+      };
+      return;
+    }
+    agentDragRef.current = {
+      orientation: "vertical",
+      startPanelWidth: panel.getBoundingClientRect().width,
+      startMainWidth: main.getBoundingClientRect().width,
+      startX: e.clientX,
+      side: agentDockPosition,
+    };
+  };
+
+  const moveAgentResize = (e: React.PointerEvent) => {
+    const drag = agentDragRef.current;
+    if (!drag) return;
+    const ratio =
+      drag.orientation === "horizontal"
+        ? agentBottomRatioFromDrag(
+            drag.startPanelHeight,
+            drag.startMainHeight,
+            e.clientY - drag.startY
+          )
+        : agentSideRatioFromDrag(
+            drag.startPanelWidth,
+            drag.startMainWidth,
+            e.clientX - drag.startX,
+            drag.side
+          );
+    agentDragRatioRef.current = ratio;
+    setAgentDragRatio(ratio);
+  };
+
+  const endAgentResize = () => {
+    if (!agentDragRef.current) return;
+    agentDragRef.current = null;
+    setAgentResizing(false);
+    const ratio = agentDragRatioRef.current;
+    if (ratio !== null) {
+      setAgentRatio(agentDockPosition, ratio);
+      agentDragRatioRef.current = null;
+      setAgentDragRatio(null);
+    }
+  };
+
+  const resetAgentRatio = () => {
+    const ratio = defaultAgentRatio(agentDockPosition);
+    agentDragRatioRef.current = null;
+    setAgentDragRatio(null);
+    setAgentRatio(agentDockPosition, ratio);
+  };
+
+  const adjustAgentRatio = (delta: number) => {
+    const ratio = Math.min(0.65, Math.max(0.15, currentAgentRatio + delta));
+    setAgentRatio(agentDockPosition, ratio);
   };
 
   // Theme and typography are application-wide; apply saved changes live.
@@ -825,6 +937,59 @@ export default function App() {
     );
   };
 
+  const agentVisible =
+    agentPanelOpen && activity !== "settings" && activity !== "help";
+  const agentResizer = agentVisible ? (
+    <div
+      className={
+        "workspace-agent-resizer" +
+        (agentDockPosition === "bottom" ? "" : " is-vertical")
+      }
+      role="separator"
+      aria-orientation={
+        agentDockPosition === "bottom" ? "horizontal" : "vertical"
+      }
+      aria-label={t("agent.dock")}
+      aria-valuenow={Math.round(visibleAgentRatio * 100)}
+      aria-valuemin={15}
+      aria-valuemax={65}
+      tabIndex={0}
+      onPointerDown={startAgentResize}
+      onPointerMove={moveAgentResize}
+      onPointerUp={endAgentResize}
+      onPointerCancel={endAgentResize}
+      onLostPointerCapture={endAgentResize}
+      onDoubleClick={resetAgentRatio}
+      onKeyDown={(e) => {
+        if (agentDockPosition === "bottom") {
+          if (e.key === "ArrowUp") {
+            e.preventDefault();
+            adjustAgentRatio(0.02);
+          } else if (e.key === "ArrowDown") {
+            e.preventDefault();
+            adjustAgentRatio(-0.02);
+          }
+          return;
+        }
+        const growKey =
+          agentDockPosition === "left" ? "ArrowRight" : "ArrowLeft";
+        const shrinkKey =
+          agentDockPosition === "left" ? "ArrowLeft" : "ArrowRight";
+        if (e.key === growKey) {
+          e.preventDefault();
+          adjustAgentRatio(0.02);
+        } else if (e.key === shrinkKey) {
+          e.preventDefault();
+          adjustAgentRatio(-0.02);
+        }
+      }}
+    />
+  ) : null;
+
+  const agentLayoutStyle = {
+    "--agent-ratio": String(visibleAgentRatio),
+  } as CSSProperties;
+
   return (
     <div className={windowMaximized ? "app is-maximized" : "app"}>
       <div className="app__body">
@@ -840,7 +1005,20 @@ export default function App() {
             <SessionSidebar />
           </div>
           <div className="workspace-shell">
-            <div className="workspace">{renderMain()}</div>
+            <div
+              ref={agentLayoutRef}
+              className={
+                "workspace-agent-layout is-dock-" +
+                agentDockPosition +
+                (agentVisible ? " is-agent-open" : "") +
+                (agentResizing ? " is-agent-resizing" : "")
+              }
+              style={agentLayoutStyle}
+            >
+              <div className="workspace">{renderMain()}</div>
+              {agentResizer}
+              <AgentPanel visible={agentVisible} />
+            </div>
             <TransferWindow />
           </div>
         </div>

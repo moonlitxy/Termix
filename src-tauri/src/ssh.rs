@@ -5,11 +5,11 @@ use std::time::Duration;
 use serde::Serialize;
 use russh::client;
 use russh::keys::{load_secret_key, Algorithm, HashAlg, PrivateKeyWithHashAlg};
-use russh::{Channel, ChannelOpenFailure, ChannelMsg, Disconnect};
+use russh::{Channel, ChannelOpenFailure, ChannelMsg, Disconnect, Sig};
 use tauri::{AppHandle, Emitter};
 use tokio::io::copy_bidirectional;
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, watch, Mutex};
 
 use crate::models::Session;
 
@@ -29,6 +29,28 @@ pub struct AuthPromptEvent {
     pub name: String,
     pub instructions: String,
     pub prompts: Vec<AuthPromptItem>,
+}
+
+/// 一次性 exec 的结构化结果，供 Agent 工具调用使用。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecCapture {
+    pub exit_code: Option<u32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub truncated: bool,
+    pub timed_out: bool,
+    pub cancelled: bool,
+    pub cleanup_mode: ExecCleanupMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecCleanupMode {
+    NotNeeded,
+    Killed,
+    BestEffort,
+    Unavailable,
 }
 
 /// 键盘交互认证单次等待前端输入的超时（秒）：2FA 用户需要找手机的时间
@@ -885,6 +907,181 @@ impl SshManager {
         Ok(output)
     }
 
+    /// 执行一次性命令并返回退出码、stdout/stderr、超时与截断标记。
+    /// 兼容无取消调用；工具桥应优先使用 `exec_command_capture_with_cancel`。
+    pub async fn exec_command_capture(
+        &self,
+        connection_id: &str,
+        command: &str,
+        timeout: Duration,
+        max_output_bytes: usize,
+    ) -> Result<ExecCapture, String> {
+        let (_cancel_tx, cancel_rx) = watch::channel(false);
+        self.exec_command_capture_inner(
+            connection_id,
+            command,
+            timeout,
+            max_output_bytes,
+            cancel_rx,
+        )
+        .await
+    }
+
+    /// 支持取消的一次性 exec：超时/取消后清理远端进程组并返回清理状态。
+    pub async fn exec_command_capture_with_cancel(
+        &self,
+        connection_id: &str,
+        command: &str,
+        timeout: Duration,
+        max_output_bytes: usize,
+        cancel: watch::Receiver<bool>,
+    ) -> Result<ExecCapture, String> {
+        self.exec_command_capture_inner(
+            connection_id,
+            command,
+            timeout,
+            max_output_bytes,
+            cancel,
+        )
+        .await
+    }
+
+    async fn exec_command_capture_inner(
+        &self,
+        connection_id: &str,
+        command: &str,
+        timeout: Duration,
+        max_output_bytes: usize,
+        mut cancel: watch::Receiver<bool>,
+    ) -> Result<ExecCapture, String> {
+        let (handle, encoding) = {
+            let cons = self.connections.lock().await;
+            let conn = cons
+                .get(connection_id)
+                .ok_or_else(|| {
+                    log::error!("exec_command_capture: connection not found: {connection_id}");
+                    "connection not found".to_string()
+                })?;
+            (conn.handle.clone(), conn.encoding)
+        };
+        let nonce = uuid::Uuid::new_v4().simple().to_string();
+        let wrapped = wrap_tracked_command(command, &nonce);
+        let mut channel = handle.channel_open_session().await.map_err(|e| {
+            log::error!("exec_command_capture: open channel failed conn={connection_id}: {e}");
+            format!("open channel failed: {e}")
+        })?;
+        channel.exec(true, wrapped.as_str()).await.map_err(|e| {
+            log::error!("exec_command_capture: exec failed conn={connection_id}: {e}");
+            format!("exec failed: {e}")
+        })?;
+
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut exit_code = None;
+        let mut truncated = false;
+        let mut timed_out = false;
+        let mut cancelled = false;
+        let mut disconnected = false;
+        let mut process_ids: Option<(u32, u32)> = None;
+        let deadline = tokio::time::Instant::now() + timeout;
+
+        loop {
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                timed_out = true;
+                break;
+            }
+            if *cancel.borrow() {
+                cancelled = true;
+                break;
+            }
+            tokio::select! {
+                _ = tokio::time::sleep_until(deadline) => {
+                    timed_out = true;
+                    break;
+                }
+                _ = wait_for_cancel(&mut cancel) => {
+                    cancelled = true;
+                    break;
+                }
+                message = channel.wait() => match message {
+                Some(ChannelMsg::Data { data }) => {
+                    let used = stdout.len() + stderr.len();
+                    if !append_capped(
+                        &mut stdout,
+                        &data,
+                        max_output_bytes.saturating_sub(used),
+                    ) {
+                        truncated = true;
+                        break;
+                    }
+                }
+                Some(ChannelMsg::ExtendedData { data, ext }) => {
+                    let used = stdout.len() + stderr.len();
+                    let target = if ext == 1 {
+                        &mut stderr
+                    } else {
+                        &mut stdout
+                    };
+                    if !append_capped(
+                        target,
+                        &data,
+                        max_output_bytes.saturating_sub(used),
+                    ) {
+                        truncated = true;
+                        break;
+                    }
+                    if ext == 1 {
+                        if let Some(ids) = extract_exec_marker(&mut stderr, &nonce) {
+                            process_ids = Some(ids);
+                        }
+                    }
+                }
+                Some(ChannelMsg::ExitStatus { exit_status }) => {
+                    exit_code = Some(exit_status);
+                }
+                Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => {
+                    if exit_code.is_none() {
+                        disconnected = true;
+                    }
+                    break;
+                }
+                Some(_) => {}
+                }
+            }
+        }
+
+        let needs_cleanup = cancelled || timed_out || truncated || disconnected;
+        let cleanup_mode = if needs_cleanup {
+            let mode = cleanup_remote_process(
+                &handle,
+                &mut channel,
+                process_ids,
+                encoding,
+            )
+            .await;
+            log::warn!(
+                "exec_command_capture: cleanup conn={connection_id} cancelled={cancelled} timed_out={timed_out} truncated={truncated} disconnected={disconnected} process_ids={process_ids:?} cleanup_mode={mode:?}"
+            );
+            mode
+        } else {
+            ExecCleanupMode::NotNeeded
+        };
+        if let Some((_, _)) = process_ids {
+            let _ = extract_exec_marker(&mut stderr, &nonce);
+        }
+        let _ = channel.close().await;
+        Ok(ExecCapture {
+            exit_code,
+            stdout: decode_remote_bytes(&stdout, encoding),
+            stderr: decode_remote_bytes(&stderr, encoding),
+            truncated,
+            timed_out,
+            cancelled,
+            cleanup_mode,
+        })
+    }
+
     pub async fn terminal_create(
         &self,
         app: AppHandle,
@@ -1050,6 +1247,156 @@ impl SshManager {
     }
 }
 
+/// 向缓冲区追加数据，最多追加 `remaining` 字节；超出时返回 false 表示已截断。
+fn append_capped(target: &mut Vec<u8>, data: &[u8], remaining: usize) -> bool {
+    if data.is_empty() {
+        return true;
+    }
+    if remaining == 0 {
+        return false;
+    }
+    if data.len() <= remaining {
+        target.extend_from_slice(data);
+        true
+    } else {
+        target.extend_from_slice(&data[..remaining]);
+        false
+    }
+}
+
+async fn wait_for_cancel(cancel: &mut watch::Receiver<bool>) {
+    if *cancel.borrow() {
+        return;
+    }
+    loop {
+        if cancel.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+        if *cancel.borrow() {
+            return;
+        }
+    }
+}
+
+fn shell_single_quote(input: &str) -> String {
+    format!("'{}'", input.replace('\'', "'\\''"))
+}
+
+fn wrap_tracked_command(command: &str, nonce: &str) -> String {
+    let quoted = shell_single_quote(command);
+    format!(
+        "if command -v setsid >/dev/null 2>&1; then \
+         exec setsid sh -c 'pid=$$; pgid=$(ps -o pgid= -p \"$pid\" 2>/dev/null | tr -d \" \"); \
+         case \"$pgid\" in \"\"|*[!0-9]*) pgid=$pid;; esac; \
+         printf \"__TERMIX_EXEC_PID__ %s %s %s\\n\" \"{nonce}\" \"$pid\" \"$pgid\" >&2; \
+         exec sh -c \"$1\"' sh {quoted}; \
+         else exec sh -c 'pid=$$; \
+         printf \"__TERMIX_EXEC_PID__ %s %s 0\\n\" \"{nonce}\" \"$pid\" >&2; \
+         exec sh -c \"$1\"' sh {quoted}; fi"
+    )
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn extract_exec_marker(buffer: &mut Vec<u8>, nonce: &str) -> Option<(u32, u32)> {
+    let prefix = format!("__TERMIX_EXEC_PID__ {nonce} ");
+    let pos = find_bytes(buffer, prefix.as_bytes())?;
+    let content_start = pos + prefix.len();
+    let line_len = buffer[content_start..]
+        .iter()
+        .position(|byte| *byte == b'\n')?;
+    let line_end = content_start + line_len;
+    let parsed = std::str::from_utf8(&buffer[content_start..line_end])
+        .ok()
+        .and_then(|line| {
+            let mut parts = line.split_whitespace();
+            let pid = parts.next()?.parse::<u32>().ok()?;
+            let pgid = parts.next()?.parse::<u32>().ok()?;
+            if pid > 1 && parts.next().is_none() {
+                Some((pid, pgid))
+            } else {
+                None
+            }
+        });
+    buffer.drain(pos..=line_end);
+    parsed
+}
+
+async fn run_remote_cleanup_command(
+    handle: &Arc<client::Handle<SshClient>>,
+    command: &str,
+) -> Result<(), String> {
+    let mut channel = handle
+        .channel_open_session()
+        .await
+        .map_err(|e| format!("open cleanup channel failed: {e}"))?;
+    channel
+        .exec(true, command)
+        .await
+        .map_err(|e| format!("exec cleanup failed: {e}"))?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        match tokio::time::timeout(deadline - now, channel.wait()).await {
+            Ok(Some(ChannelMsg::Eof)) | Ok(Some(ChannelMsg::Close)) | Ok(None) => break,
+            Ok(Some(_)) => {}
+            Err(_) => break,
+        }
+    }
+    let _ = channel.close().await;
+    Ok(())
+}
+
+async fn cleanup_remote_process(
+    handle: &Arc<client::Handle<SshClient>>,
+    channel: &mut Channel<client::Msg>,
+    process_ids: Option<(u32, u32)>,
+    _encoding: &'static encoding_rs::Encoding,
+) -> ExecCleanupMode {
+    let _ = channel.signal(Sig::TERM).await;
+    let Some((pid, pgid)) = process_ids else {
+        return ExecCleanupMode::Unavailable;
+    };
+    if pid <= 1 {
+        return ExecCleanupMode::Unavailable;
+    }
+    let use_group = pgid > 1;
+    let term = if use_group {
+        format!(
+            "kill -TERM -{pgid} 2>/dev/null || true; pkill -TERM -P {pid} >/dev/null 2>&1 || true; kill -TERM {pid} 2>/dev/null || true"
+        )
+    } else {
+        format!("pkill -TERM -P {pid} >/dev/null 2>&1 || true; kill -TERM {pid} 2>/dev/null || true")
+    };
+    if run_remote_cleanup_command(handle, &term).await.is_err() {
+        return ExecCleanupMode::Unavailable;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let kill = if use_group {
+        format!(
+            "kill -KILL -{pgid} 2>/dev/null || true; pkill -KILL -P {pid} >/dev/null 2>&1 || true; kill -KILL {pid} 2>/dev/null || true"
+        )
+    } else {
+        format!("pkill -KILL -P {pid} >/dev/null 2>&1 || true; kill -KILL {pid} 2>/dev/null || true")
+    };
+    let _ = run_remote_cleanup_command(handle, &kill).await;
+    if use_group {
+        ExecCleanupMode::Killed
+    } else {
+        ExecCleanupMode::BestEffort
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1061,6 +1408,52 @@ mod tests {
         // 已收到 exit-status 后只需短暂等待剩余数据
         assert!(EXEC_IDLE_AFTER_EXIT <= Duration::from_secs(2));
         assert!(EXEC_IDLE_BEFORE_DATA >= EXEC_IDLE_AFTER_DATA);
+    }
+
+    #[test]
+    fn append_capped_limits_total_output() {
+        let mut out = Vec::new();
+        assert!(append_capped(&mut out, b"abc", 5));
+        assert!(append_capped(&mut out, b"de", 2));
+        assert_eq!(out, b"abcde");
+        assert!(!append_capped(&mut out, b"f", 0));
+        assert!(append_capped(&mut out, b"", 0));
+    }
+
+    #[test]
+    fn shell_quote_handles_single_quotes() {
+        assert_eq!(shell_single_quote("echo ok"), "'echo ok'");
+        assert_eq!(shell_single_quote("echo 'ok'"), "'echo '\\''ok'\\'''");
+    }
+
+    #[test]
+    fn tracked_command_contains_nonce_and_quoted_command() {
+        let wrapped = wrap_tracked_command("printf 'hello world'", "abc123");
+        assert!(wrapped.contains("__TERMIX_EXEC_PID__ %s %s %s"));
+        assert!(wrapped.contains("\"abc123\""));
+        assert!(wrapped.contains("'printf '\\''hello world'\\'''"));
+        assert!(wrapped.contains("setsid"));
+    }
+
+    #[test]
+    fn extract_marker_waits_for_complete_line_then_strips_it() {
+        let nonce = "n1";
+        let mut buffer = b"before\n__TERMIX_EXEC_PID__ n1 123".to_vec();
+        assert_eq!(extract_exec_marker(&mut buffer, nonce), None);
+        buffer.extend_from_slice(b" 456\nafter\n");
+        assert_eq!(extract_exec_marker(&mut buffer, nonce), Some((123, 456)));
+        assert_eq!(buffer, b"before\nafter\n");
+    }
+
+    #[test]
+    fn extract_marker_rejects_invalid_numbers_without_leaking_marker() {
+        let mut buffer = b"__TERMIX_EXEC_PID__ n1 1 1\nreal stderr\n".to_vec();
+        assert_eq!(extract_exec_marker(&mut buffer, "n1"), None);
+        assert_eq!(buffer, b"real stderr\n");
+
+        let mut wrong_nonce = b"__TERMIX_EXEC_PID__ other 123 456\n".to_vec();
+        assert_eq!(extract_exec_marker(&mut wrong_nonce, "n1"), None);
+        assert_eq!(wrong_nonce, b"__TERMIX_EXEC_PID__ other 123 456\n");
     }
 
     #[test]

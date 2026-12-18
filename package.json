@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:ssh": "bash scripts/ssh-test.sh all",
+    "test:harness-plugins": "bash scripts/test-harness-plugins.sh",
     "test:watch": "vitest"
   },
   "dependencies": {

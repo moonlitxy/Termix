@@ -145,4 +145,94 @@ describe("settings", () => {
     );
     expect(loadSettings().sftpPanelPosition).toBe("bottom");
   });
+
+  it("Agent 停靠、比例、Harness 与模式可持久化并 clamp", () => {
+    saveSettings({
+      ...DEFAULT_SETTINGS,
+      agentPanelOpen: true,
+      agentDockPosition: "left",
+      agentLeftRatio: 0.01,
+      agentRightRatio: 9,
+      agentBottomRatio: 0.4,
+      agentHarnessId: "codex",
+      agentMode: "ask",
+    });
+    expect(loadSettings()).toMatchObject({
+      agentPanelOpen: true,
+      agentDockPosition: "left",
+      agentLeftRatio: 0.15,
+      agentRightRatio: 0.65,
+      agentBottomRatio: 0.4,
+      agentHarnessId: "codex",
+      agentMode: "ask",
+    });
+  });
+
+  it("无效的 Agent 停靠与模式回退默认，非法比例不再透传", () => {
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({
+        agentPanelOpen: "yes",
+        agentDockPosition: "top",
+        agentLeftRatio: "wide",
+        agentRightRatio: 0.33,
+        agentBottomRatio: Number.NaN,
+        agentHarnessId: "  ",
+        agentMode: "write",
+      })
+    );
+    const loaded = loadSettings();
+    expect(loaded).toMatchObject({
+      agentPanelOpen: false,
+      agentDockPosition: "right",
+      agentLeftRatio: 0.28,
+      agentRightRatio: 0.33,
+      agentBottomRatio: 0.4,
+      agentHarnessId: "opencode",
+      agentMode: "agent",
+    });
+  });
+
+  it("合法 Agent Harness 标识会去除首尾空白", () => {
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({
+        agentDockPosition: "bottom",
+        agentHarnessId: "  codex  ",
+        agentLeftRatio: 0.2,
+        agentRightRatio: 0.3,
+        agentBottomRatio: 0.45,
+      })
+    );
+    expect(loadSettings()).toMatchObject({
+      agentDockPosition: "bottom",
+      agentHarnessId: "codex",
+      agentLeftRatio: 0.2,
+      agentRightRatio: 0.3,
+      agentBottomRatio: 0.45,
+    });
+  });
+
+  it("会话空闲超时默认 30 分钟并限制在 0..240", () => {
+    expect(DEFAULT_SETTINGS.agentIdleTimeoutMinutes).toBe(30);
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ agentIdleTimeoutMinutes: 999 })
+    );
+    expect(loadSettings().agentIdleTimeoutMinutes).toBe(240);
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ agentIdleTimeoutMinutes: -5 })
+    );
+    expect(loadSettings().agentIdleTimeoutMinutes).toBe(0);
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ agentIdleTimeoutMinutes: null })
+    );
+    expect(loadSettings().agentIdleTimeoutMinutes).toBe(30);
+    const loaded = loadSettings();
+    loaded.agentIdleTimeoutMinutes = 120;
+    saveSettings(loaded);
+    expect(loadSettings().agentIdleTimeoutMinutes).toBe(120);
+  });
 });

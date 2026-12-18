@@ -3,6 +3,7 @@ dist
 coverage
 src-tauri/target
 src-tauri/gen
+plugins/**/target
 .termix-data
 tmp/
 .DS_Store
@@ -10,3 +11,4 @@ AGENTS.md
 CLAUDE.md
 plan/
 .idea/
+.openidea/
