@@ -8,16 +8,14 @@ ManifestDPIAware true
 ; https://github.com/tauri-apps/tauri/pull/10106
 ManifestDPIAwareness PerMonitorV2
 
-; Termix installer palette. Values must be declared before MUI2.nsh is included.
-!define MUI_BGCOLOR "0B0F14"
-!define MUI_TEXTCOLOR "F2F5F8"
-; 目录页保持浅色：深色底会让目录输入框里的路径文字仍是黑色，无法辨认
+; 固定使用浅色 MUI 主题：NSIS 原生单选/复选/输入框不会跟随自定义深色背景，
+; 深色下更新页会出现文字或选中状态无法辨认的问题。
+!define MUI_BGCOLOR "FFFFFF"
+!define MUI_TEXTCOLOR "000000"
 !define MUI_DIRECTORYPAGE_BGCOLOR "FFFFFF"
-!define MUI_DIRECTORYPAGE_TEXTCOLOR "0B0F14"
-!define MUI_INSTFILESPAGE_COLORS "F2F5F8 0B0F14"
+!define MUI_DIRECTORYPAGE_TEXTCOLOR "000000"
+!define MUI_INSTFILESPAGE_COLORS "000000 FFFFFF"
 !define MUI_INSTFILESPAGE_PROGRESSBAR colored
-!define MUI_HEADER_TRANSPARENT_TEXT
-!define MUI_FINISHPAGE_LINK_COLOR "35F08A"
 
 !if "{{compression}}" == "none"
   SetCompress off
