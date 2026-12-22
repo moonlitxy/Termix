@@ -96,3 +96,109 @@ export function assembleToolOutput(tool: AgentToolCallView): string {
     .map((seq) => tool.chunks[seq])
     .join("");
 }
+
+export type AgentToolDisplayGroup =
+  | { kind: "group"; tools: AgentToolCallView[] }
+  | { kind: "single"; tool: AgentToolCallView };
+
+/** 连续成功的工具调用合并成一组；错误与运行中的调用保持单独展示。 */
+export function groupAgentToolCalls(
+  tools: AgentToolCallView[]
+): AgentToolDisplayGroup[] {
+  const groups: AgentToolDisplayGroup[] = [];
+  let run: AgentToolCallView[] = [];
+  const flush = () => {
+    if (run.length === 0) return;
+    if (run.length > 1) {
+      groups.push({ kind: "group", tools: run });
+    } else {
+      groups.push({ kind: "single", tool: run[0] });
+    }
+    run = [];
+  };
+  for (const tool of tools) {
+    if (tool.status === "ok") {
+      run.push(tool);
+    } else {
+      flush();
+      groups.push({ kind: "single", tool });
+    }
+  }
+  flush();
+  return groups;
+}
+
+export interface AgentTimelineMessage {
+  id: string;
+  role: "user" | "assistant";
+  turnId?: string;
+}
+
+export type AgentTimelineItem<T extends AgentTimelineMessage> =
+  | { kind: "message"; message: T }
+  | {
+      kind: "tools";
+      id: string;
+      turnId: string;
+      tools: AgentToolCallView[];
+    };
+
+/**
+ * 将工具调用插到对应助手回答之前。实时消息有 turnId 时精确归属；
+ * 旧历史消息没有 turnId 时按工具组出现顺序匹配助手消息。
+ */
+export function buildAgentTimeline<T extends AgentTimelineMessage>(
+  messages: T[],
+  toolCalls: AgentToolCallView[]
+): AgentTimelineItem<T>[] {
+  const byTurn = new Map<string, AgentToolCallView[]>();
+  for (const tool of toolCalls) {
+    const existing = byTurn.get(tool.turnId);
+    if (existing) {
+      existing.push(tool);
+    } else {
+      byTurn.set(tool.turnId, [tool]);
+    }
+  }
+  const items: AgentTimelineItem<T>[] = [];
+  const renderedTurns = new Set<string>();
+  const turnOrder = Array.from(byTurn.keys());
+  let fallbackIndex = 0;
+  for (const message of messages) {
+    if (message.role === "assistant") {
+      let turnId = message.turnId;
+      if (!turnId) {
+        while (
+          fallbackIndex < turnOrder.length &&
+          renderedTurns.has(turnOrder[fallbackIndex])
+        ) {
+          fallbackIndex += 1;
+        }
+        turnId = turnOrder[fallbackIndex];
+      }
+      if (turnId && !renderedTurns.has(turnId)) {
+        const tools = byTurn.get(turnId);
+        if (tools && tools.length > 0) {
+          renderedTurns.add(turnId);
+          items.push({
+            kind: "tools",
+            id: `tools-${turnId}`,
+            turnId,
+            tools,
+          });
+        }
+      }
+    }
+    items.push({ kind: "message", message });
+  }
+  for (const [turnId, tools] of byTurn) {
+    if (renderedTurns.has(turnId)) continue;
+    items.push({
+      kind: "tools",
+      id: `tools-${turnId}`,
+      turnId,
+      tools,
+    });
+  }
+  return items;
+}

@@ -3,6 +3,8 @@ import {
   applyAgentToolResult,
   applyAgentToolResultChunk,
   assembleToolOutput,
+  buildAgentTimeline,
+  groupAgentToolCalls,
   toolCallKey,
   upsertAgentToolCall,
   type AgentToolCallView,
@@ -148,5 +150,81 @@ describe("agentEvents tool aggregation", () => {
     });
     expect(list[0].status).toBe("ok");
     expect(assembleToolOutput(list[0])).toBe("");
+  });
+
+  it("连续成功调用合并为组，错误与运行中调用保持单独展示", () => {
+    const tool = (key: string, status: AgentToolCallView["status"]) => ({
+      key,
+      turnId: "t1",
+      callId: key,
+      name: `tool-${key}`,
+      arguments: {},
+      status,
+      chunks: {},
+    });
+    const groups = groupAgentToolCalls([
+      tool("a", "ok"),
+      tool("b", "ok"),
+      tool("c", "error"),
+      tool("d", "running"),
+      tool("e", "ok"),
+    ]);
+    expect(groups.map((item) => item.kind)).toEqual([
+      "group",
+      "single",
+      "single",
+      "single",
+    ]);
+    expect(groups[0].kind === "group" && groups[0].tools).toHaveLength(2);
+  });
+
+  it("工具调用按 turnId 插入到对应助手回答之前", () => {
+    const tools: AgentToolCallView[] = [
+      {
+        key: "t1:c1",
+        turnId: "t1",
+        callId: "c1",
+        name: "termix__inspect_services",
+        arguments: {},
+        status: "ok",
+        chunks: {},
+      },
+      {
+        key: "t2:c1",
+        turnId: "t2",
+        callId: "c1",
+        name: "termix__get_metrics",
+        arguments: {},
+        status: "ok",
+        chunks: {},
+      },
+    ];
+    const timeline = buildAgentTimeline(
+      [
+        { id: "u1", role: "user" as const, turnId: "t1" },
+        { id: "a1", role: "assistant" as const, turnId: "t1" },
+        { id: "u2", role: "user" as const, turnId: "t2" },
+        { id: "a2", role: "assistant" as const, turnId: "t2" },
+      ],
+      tools
+    );
+    expect(
+      timeline.map((item) =>
+        item.kind === "tools" ? `tools:${item.turnId}` : item.message.id
+      )
+    ).toEqual(["u1", "tools:t1", "a1", "u2", "tools:t2", "a2"]);
+
+    const legacy = buildAgentTimeline(
+      [
+        { id: "u1", role: "user" as const },
+        { id: "a1", role: "assistant" as const },
+      ],
+      [tools[0]]
+    );
+    expect(
+      legacy.map((item) =>
+        item.kind === "tools" ? `tools:${item.turnId}` : item.message.id
+      )
+    ).toEqual(["u1", "tools:t1", "a1"]);
   });
 });

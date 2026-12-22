@@ -2,7 +2,7 @@
   "id": "codex",
   "kind": "harness-plugin",
   "name": "Codex",
-  "pluginVersion": "1.0.0",
+  "pluginVersion": "1.0.1",
   "license": "Apache-2.0",
   "homepage": "https://github.com/openai/codex",
   "protocol": "termix-harness-v1",
@@ -13,8 +13,8 @@
   "harness": {
     "name": "codex",
     "reuseLocal": true,
-    "minVersion": "0.178.0",
-    "supportedVersionRange": ">=0.178.0 <0.179.0"
+    "minVersion": "0.0.0",
+    "supportedVersionRange": "*"
   },
   "mcp": {
     "enabled": true,

@@ -14,6 +14,7 @@ describe("AgentPanel 停靠与协议接入回归", () => {
   const rail = read("src/components/ActivityRail.tsx");
   const settings = read("src/components/SettingsView.tsx");
   const ipc = read("src/lib/ipc.ts");
+  const i18n = read("src/lib/i18n.ts");
   const css = read("src/styles/global.css");
 
   it("Agent 作为 workspace 级常驻停靠面板，不再是全屏 Activity", () => {
@@ -34,6 +35,13 @@ describe("AgentPanel 停靠与协议接入回归", () => {
     expect(rail).toContain("activity-rail__agent-dot");
   });
 
+  it("Agent 面板按标签页保活独立会话，切换标签不重置对话", () => {
+    expect(panel).toContain("function AgentPanelTab");
+    expect(panel).toContain("visitedRef");
+    expect(panel).toContain("active={id === activeId}");
+    expect(panel).toContain("panelExposed");
+  });
+
   it("面板消费统一 Agent 事件并实现取消、审批、清理与 IME 安全发送", () => {
     expect(panel).toContain("onAgentEvent");
     expect(panel).toContain("ipc.agentSessionStart");
@@ -51,6 +59,13 @@ describe("AgentPanel 停靠与协议接入回归", () => {
     expect(ipc).toContain('listen<AgentEvent>("agent-event"');
     expect(ipc).not.toContain("agent_config_get");
     expect(ipc).not.toContain("agent_chat");
+  });
+
+  it("工具调用在回答前展示并合并连续成功调用", () => {
+    expect(panel).toContain("buildAgentTimeline");
+    expect(panel).toContain("AgentToolGroup");
+    expect(panel).toContain("groupAgentToolCalls");
+    expect(panel).toContain("agent.tools.groupSummary");
   });
 
   it("支持会话历史列表、恢复、防抖保存与删除", () => {
@@ -78,6 +93,22 @@ describe("AgentPanel 停靠与协议接入回归", () => {
     expect(settings).not.toContain("agentConfigGet");
     expect(settings).not.toContain("agentApiKey");
     expect(settings).not.toContain("st.agentApiKey");
+  });
+
+  it("重新检测给出结果提示并区分插件安装与本地 CLI 检测", () => {
+    expect(settings).toContain("summarizeDetectedHarnesses");
+    expect(settings).toContain('t("st.agent.detectFound"');
+    expect(settings).toContain('t("st.agent.detectNone")');
+    expect(settings).toContain('t("st.agent.localDetected")');
+    expect(settings).toContain('t("st.agent.localNotDetected")');
+    expect(i18n).toContain('"st.agent.installed": "插件已安装"');
+    expect(i18n).toContain('"st.agent.notInstalled": "插件未安装"');
+  });
+
+  it("支持在设置页一键安装随应用打包的 Harness 插件", () => {
+    expect(settings).toContain("harnessPluginInstallBundled");
+    expect(settings).toContain('t("st.agent.installPlugin")');
+    expect(ipc).toContain('invoke<HarnessPluginView[]>("harness_plugin_install_bundled"');
   });
 
   it("停靠布局保持终端最小宽度并支持拖拽、双击复位", () => {

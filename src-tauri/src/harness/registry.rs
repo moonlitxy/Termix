@@ -143,7 +143,7 @@ pub fn builtin_plugin_descriptors() -> Vec<BuiltinPluginDescriptor> {
             default_plugin: false,
             license: "Apache-2.0".into(),
             min_version: "0.0.0".into(),
-            supported_version_range: ">=0.0.0".into(),
+            supported_version_range: "*".into(),
             version_index: None,
         },
         BuiltinPluginDescriptor {

@@ -24,6 +24,7 @@ export interface HistoryUiMessage {
   role: "user" | "assistant";
   content: string;
   pending: false;
+  turnId?: string;
 }
 
 const HISTORY_TITLE_LIMIT = 40;
@@ -53,6 +54,7 @@ export function historyMessagesForSave(
     .map((message) => ({
       role: message.role,
       content: message.content,
+      ...(message.turnId ? { turnId: message.turnId } : {}),
     }));
 }
 
@@ -108,6 +110,7 @@ export function historyRecordToUi(record: AgentHistoryRecord): {
       role: message.role,
       content: message.content,
       pending: false,
+      ...(message.turnId ? { turnId: message.turnId } : {}),
     })),
     toolCalls: record.toolCalls.map((tool) => ({
       key: toolCallKey(tool.turnId, tool.callId),

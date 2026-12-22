@@ -53,6 +53,20 @@ const CATEGORIES: Category[] = [
 
 const PENDING_DATA_DIR_KEY = "termix.pendingDataDir";
 
+function summarizeDetectedHarnesses(list: HarnessPluginView[]) {
+  const detected = list.filter((plugin) => !!plugin.detectedPath);
+  return {
+    count: detected.length,
+    detail: detected
+      .map((plugin) =>
+        plugin.detectedVersion
+          ? `${plugin.name} ${plugin.detectedVersion}`
+          : plugin.name
+      )
+      .join(" / "),
+  };
+}
+
 export function SettingsView() {
   const t = useT();
   const tab = useApp((s) => s.settingsTab);
@@ -269,6 +283,9 @@ export function SettingsView() {
   const [harnessProgress, setHarnessProgress] =
     useState<HarnessInstallProgressEvent | null>(null);
   const [importingHarness, setImportingHarness] = useState(false);
+  const [installingBundledPlugin, setInstallingBundledPlugin] = useState<
+    string | null
+  >(null);
   const [rollingBackHarness, setRollingBackHarness] = useState(false);
   const [removingHarness, setRemovingHarness] = useState<string | null>(null);
   const [savingHarnessDir, setSavingHarnessDir] = useState(false);
@@ -305,7 +322,19 @@ export function SettingsView() {
   const refreshHarnessPlugins = async () => {
     setHarnessLoading(true);
     try {
-      applyHarnessList(await ipc.harnessRefresh());
+      const list = await ipc.harnessRefresh();
+      applyHarnessList(list);
+      const summary = summarizeDetectedHarnesses(list);
+      if (summary.count > 0) {
+        toast.success(
+          t("st.agent.detectFound", {
+            n: summary.count,
+            list: summary.detail,
+          })
+        );
+      } else {
+        toast.warning(t("st.agent.detectNone"));
+      }
     } catch (e) {
       toast.error(
         t("st.agent.loadFailed", { e: backendError(String(e)) })
@@ -572,6 +601,31 @@ export function SettingsView() {
     }
   };
 
+  const installBundledPlugin = async (plugin: HarnessPluginView) => {
+    if (installingBundledPlugin) return;
+    setInstallingBundledPlugin(plugin.id);
+    try {
+      const list = await ipc.harnessPluginInstallBundled(plugin.id);
+      applyHarnessList(list);
+      const updated = list.find((item) => item.id === plugin.id);
+      if (updated?.installed && updated.detectedPath) {
+        toast.success(t("st.agent.installPluginDone", { name: plugin.name }));
+      } else if (updated?.installed) {
+        toast.warning(
+          t("st.agent.installPluginCliMissing", { name: plugin.name })
+        );
+      } else {
+        toast.error(t("st.agent.installPluginFailed", { e: plugin.id }));
+      }
+    } catch (e) {
+      toast.error(
+        t("st.agent.installPluginFailed", { e: backendError(String(e)) })
+      );
+    } finally {
+      setInstallingBundledPlugin(null);
+    }
+  };
+
   const rollbackHarnessPlugin = async (plugin: HarnessPluginView) => {
     if (rollingBackHarness) return;
     const confirmed = await confirmDialog({
@@ -792,6 +846,7 @@ export function SettingsView() {
   const currentCat = CATEGORIES.find((c) => c.id === tab) ?? CATEGORIES[0];
 
   const shownDataDir = pendingDataDir ?? appPaths?.dataDir ?? "-";
+  const detectedHarnessSummary = summarizeDetectedHarnesses(harnessPlugins);
 
   return (
     <div className="st-view st-view--split">
@@ -1357,6 +1412,21 @@ export function SettingsView() {
               </button>
             </div>
           </div>
+          {!harnessLoading && harnessPlugins.length > 0 && (
+            <div
+              className={
+                "st-hint" +
+                (detectedHarnessSummary.count > 0 ? " st-hint--success" : "")
+              }
+            >
+              {detectedHarnessSummary.count > 0
+                ? t("st.agent.detectFound", {
+                    n: detectedHarnessSummary.count,
+                    list: detectedHarnessSummary.detail,
+                  })
+                : t("st.agent.detectNone")}
+            </div>
+          )}
 
           {harnessLoading && harnessPlugins.length === 0 ? (
             <div className="st-hint">{t("st.agent.loading")}</div>
@@ -1386,6 +1456,18 @@ export function SettingsView() {
                           {plugin.installed
                             ? t("st.agent.installed")
                             : t("st.agent.notInstalled")}
+                        </span>
+                        <span
+                          className={
+                            "ds-tag " +
+                            (plugin.detectedPath
+                              ? "ds-tag--success"
+                              : "ds-tag--neutral")
+                          }
+                        >
+                          {plugin.detectedPath
+                            ? t("st.agent.localDetected")
+                            : t("st.agent.localNotDetected")}
                         </span>
                         {plugin.installed && (
                           <span
@@ -1454,9 +1536,24 @@ export function SettingsView() {
                       </div>
                     )}
                     {!plugin.installed && (
-                      <div className="st-hint">
-                        {plugin.installHint || t("st.agent.installHint")}
-                      </div>
+                      <>
+                        <div className="st-hint">
+                          {plugin.installHint || t("st.agent.installHint")}
+                        </div>
+                        <div className="st-harness-install">
+                          <button
+                            className="ds-btn ds-btn--brand ds-btn--sm"
+                            type="button"
+                            disabled={installingBundledPlugin === plugin.id}
+                            onClick={() => void installBundledPlugin(plugin)}
+                          >
+                            <Icon name="download" size={13} />
+                            {installingBundledPlugin === plugin.id
+                              ? t("st.agent.installingPlugin")
+                              : t("st.agent.installPlugin")}
+                          </button>
+                        </div>
+                      </>
                     )}
 
                     {plugin.installed &&

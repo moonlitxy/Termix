@@ -70,7 +70,7 @@
 ### 本地 Agent（Harness 插件）
 - Agent 面板默认停靠右侧，支持切换左侧 / 底部、拖拽尺寸与重启记忆；关闭面板不终止后台运行中的会话
 - Termix 只实现通用插件宿主协议 `termix-harness-v1`，不内置自研模型循环、OpenCode 专用适配或 Harness 模型 API Key
-- 插件通过独立 `harness.json` 清单声明协议、适配器与版本兼容范围；OpenCode 是默认选中的插件，仓库提供 OpenCode、OpenCode ACP、Codex、Pi、Claude Code 独立插件包，均复用本机绝对路径且不打包进安装包
+- 插件通过独立 `harness.json` 清单声明协议、适配器与版本兼容范围；OpenCode 是默认选中的插件，仓库提供 OpenCode、OpenCode ACP、Codex、Pi、Claude Code 独立插件包，均复用本机绝对路径；构建时由 `scripts/stage-harness-plugins.mjs` 编译当前平台适配器并随应用资源打包，设置页自动扫描内置插件清单并检测清单声明的任意 CLI，检测到后可一键安装，新增 Harness 只需新增插件包，无需修改主程序代码
 - Codex 插件使用隔离 `CODEX_HOME` 与一组 feature disable，只向模型暴露 Termix MCP 只读工具；OpenCode 通过 v2 `permissions` 拒绝本地工具后仅允许 `termix_*`
 - MCP 工具声明 `readOnlyHint` / `destructiveHint=false` / `openWorldHint=false`，兼容在 `approval_policy=never` 下运行的 Codex；未声明只读注解的工具不会被 Codex 自动放行
 - 会话历史保存到 SQLite，支持从 Agent 面板恢复消息与工具卡片、继续对话、删除记录；工具输出入库前再次脱敏和截断
@@ -79,7 +79,7 @@
 - 模型信息来自 Harness（如 ACP `configOptions`）只读展示；设置页支持检查并安装底层 Harness 更新（检查与下载均遵循代理/镜像设置）
 - 写操作需审批：`restart_service` 使用固定命令模板与严格服务名校验，每次调用经审批 UI 确认（支持本次会话复用同一工具授权；超时/拒绝 fail-closed）并写入 SQLite 审计日志
 - 版本索引支持 Ed25519 签名校验（`TERMIX_HARNESS_PUBLIC_KEY` 注入公钥，签名无效 fail-closed；缺失签名仅在开发占位公钥下兼容，注入真实公钥后也 fail-closed）；发布可用 `node scripts/sign-harness-index.mjs --generate <key.pem>` 生成密钥、再以 `<versions.json> --key <key.pem>` 生成 `.sig`
-- 支持手动绝对路径、Termix 托管目录、PATH 与常见安装目录检测，版本不兼容时拒绝启动；不修改系统 PATH
+- 支持手动绝对路径、Termix 托管目录、PATH 与常见安装目录检测；默认按清单校验版本，`supportedVersionRange: "*"` 可跳过版本校验；不修改系统 PATH
 - OpenCode 底层二进制可从固定官方 HTTPS 版本索引下载，校验文件大小与 SHA-256、检查 ZIP 路径/符号链接后原子安装；支持镜像/代理、固定托管版本与回退，独立插件包支持目录与 ZIP 导入（ZIP 必须提供同名 `.sha256` 旁路文件或显式摘要，校验失败会中止导入）
 - 宿主侧 MCP 工具桥仅绑定 `127.0.0.1` 随机端口，按会话使用 256-bit token，工具做参数白名单、截断与脱敏；Ask 模式隐藏并拒绝全部工具
 
@@ -166,8 +166,12 @@ npm test                     # 前端 Vitest 单元测试
 npm run test:coverage        # 前端覆盖率报告（coverage/）
 npm run test:ssh             # 启动本地隔离 sshd 并跑 SSH/SFTP 集成测试
 npm run test:harness-plugins # 运行各独立 Harness 插件适配器测试
+bash scripts/package-harness-plugin.sh codex --install  # 构建并安装到 Termix 数据目录
+bash scripts/package-harness-plugin.sh codex            # 仅打包 ZIP 与 .sha256
 scripts/check-en-ui.sh       # 真实构建产物英文界面自检（需本机 Chrome）
 ```
+
+`package-harness-plugin.sh --install` 默认写入仓库开发数据目录 `.termix-data/`（也可用 `--data-dir <目录>` 或 `TERMIX_DATA_DIR` 指定发布版数据目录），安装前会把旧插件备份到 `harness-plugin-backups/<id>/`；装完在 `设置 → Agent → Harness 管理 → 重新检测` 即可，无需手动选择插件目录。
 
 > 网络类功能（SSH / SFTP）默认不跑集成测试；`npm run test:ssh` 会用本地隔离 sshd 验证连接、SFTP，以及 exec 取消/超时后的远端进程清理。SSH Agent 认证用例默认跳过，需设置 `TERMIX_TEST_AGENT=1` 并自备已 `ssh-add` 的 ssh-agent。
 

@@ -578,14 +578,14 @@ impl SftpService {
         let sftp = self.session(connection_id).await?;
         log::info!("sftp: remove conn={connection_id} path={path} is_dir={is_dir}");
         if is_dir {
-            sftp.remove_dir(path).await.map_err(|e| {
+            remove_dir_recursive(&sftp, path).await.map_err(|e| {
                 log::error!("sftp: remove_dir failed conn={connection_id} path={path}: {e}");
-                e.to_string()
+                e
             })
         } else {
             sftp.remove_file(path).await.map_err(|e| {
                 log::error!("sftp: remove_file failed conn={connection_id} path={path}: {e}");
-                e.to_string()
+                humanize_sftp_error(e.to_string())
             })
         }
     }
@@ -2402,6 +2402,66 @@ async fn transfer_download_dir(
     Ok(())
 }
 
+/// SFTP 服务端失败时可能返回 `Failure: Failure` 这类重复状态文本，
+/// 去掉重复部分，避免错误提示无法定位问题。
+fn humanize_sftp_error(message: String) -> String {
+    match message.split_once(": ") {
+        Some((left, right)) if left.eq_ignore_ascii_case(right) => left.to_string(),
+        _ => message,
+    }
+}
+
+/// 递归删除远程目录：先自底向上清理目录内文件与子目录，再删除目录本身。
+/// readdir 未返回类型位时，用 lstat 确认后再递归；符号链接按文件 unlink，
+/// 不跟随进入链接目标。
+async fn remove_dir_recursive(sftp: &SftpSession, root: &str) -> Result<(), String> {
+    let mut dirs = vec![root.to_string()];
+    let mut stack = vec![root.to_string()];
+    while let Some(dir) = stack.pop() {
+        let entries = sftp.read_dir(&dir).await.map_err(|e| {
+            format!(
+                "read_dir {dir} failed: {}",
+                humanize_sftp_error(e.to_string())
+            )
+        })?;
+        for entry in entries {
+            let child = entry.path();
+            if entry.metadata().is_dir() {
+                dirs.push(child.clone());
+                stack.push(child);
+                continue;
+            }
+            if let Err(error) = sftp.remove_file(&child).await {
+                // 部分服务端在 readdir 属性里省略类型位，目录会被误判为文件。
+                // 此时用 lstat 再确认一次；符号链接仍按文件 unlink，不跟随目标。
+                let is_dir = sftp
+                    .symlink_metadata(&child)
+                    .await
+                    .map(|meta| meta.is_dir())
+                    .unwrap_or(false);
+                if is_dir {
+                    dirs.push(child.clone());
+                    stack.push(child);
+                    continue;
+                }
+                return Err(format!(
+                    "remove_file {child} failed: {}",
+                    humanize_sftp_error(error.to_string())
+                ));
+            }
+        }
+    }
+    for dir in dirs.into_iter().rev() {
+        sftp.remove_dir(&dir).await.map_err(|e| {
+            format!(
+                "remove_dir {dir} failed: {}",
+                humanize_sftp_error(e.to_string())
+            )
+        })?;
+    }
+    Ok(())
+}
+
 /// 递归收集本地目录下全部文件（不包含目录自身）。
 fn collect_local_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     if let Ok(rd) = std::fs::read_dir(dir) {
@@ -2434,6 +2494,22 @@ mod tests {
     fn protected_delete_path_always_includes_root() {
         assert!(is_protected_delete_path(Path::new("/")));
         assert!(!is_protected_delete_path(Path::new("/tmp/not-protected")));
+    }
+
+    #[test]
+    fn sftp_error_text_collapses_duplicate_status() {
+        assert_eq!(
+            humanize_sftp_error("Failure: Failure".to_string()),
+            "Failure"
+        );
+        assert_eq!(
+            humanize_sftp_error("Permission denied: Permission denied".to_string()),
+            "Permission denied"
+        );
+        assert_eq!(
+            humanize_sftp_error("Permission denied: quota exceeded".to_string()),
+            "Permission denied: quota exceeded"
+        );
     }
 
     #[test]

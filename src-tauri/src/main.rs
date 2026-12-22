@@ -344,6 +344,7 @@ fn main() {
             commands::harness_check_update,
             commands::harness_plugin_import,
             commands::harness_plugin_import_zip,
+            commands::harness_plugin_install_bundled,
             commands::harness_plugin_rollback,
             commands::harness_remove,
             commands::agent_session_start,

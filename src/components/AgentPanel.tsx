@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { ipc, onAgentEvent } from "../lib/ipc";
 import { backendError, useT } from "../lib/i18n";
@@ -14,6 +14,8 @@ import {
   applyAgentToolResult,
   applyAgentToolResultChunk,
   assembleToolOutput,
+  buildAgentTimeline,
+  groupAgentToolCalls,
   upsertAgentToolCall,
   type AgentToolCallView,
 } from "../lib/agentEvents";
@@ -194,17 +196,85 @@ function AgentToolCard({ tool }: { tool: AgentToolCallView }) {
   );
 }
 
+function AgentToolGroup({ tools }: { tools: AgentToolCallView[] }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const names = Array.from(
+    new Set(tools.map((tool) => tool.name || "tool"))
+  );
+  const namePreview =
+    names.slice(0, 3).join(" · ") + (names.length > 3 ? " …" : "");
+  const hasDuration = tools.some((tool) => tool.durationMs !== undefined);
+  const totalDuration = tools.reduce(
+    (sum, tool) => sum + (tool.durationMs ?? 0),
+    0
+  );
+  return (
+    <details
+      className="agent-tool-group"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        <Icon name="terminal" size={12} />
+        <span className="agent-tool-group__title">
+          {t("agent.tools.groupSummary", { n: tools.length })}
+        </span>
+        <span className="agent-tool-group__names" title={names.join(", ")}>
+          {namePreview}
+        </span>
+        {hasDuration && (
+          <span className="agent-tool-group__duration">
+            {totalDuration}ms
+          </span>
+        )}
+        <span className="agent-tool-card__hint">
+          {t("agent.tool.output")}
+        </span>
+      </summary>
+      <div className="agent-tool-group__items">
+        {tools.map((tool) => (
+          <AgentToolCard key={tool.key} tool={tool} />
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function AgentToolRun({ tools }: { tools: AgentToolCallView[] }) {
+  return (
+    <div className="agent-tools">
+      {groupAgentToolCalls(tools).map((group, index) =>
+        group.kind === "group" ? (
+          <AgentToolGroup key={`group-${index}`} tools={group.tools} />
+        ) : (
+          <AgentToolCard key={group.tool.key} tool={group.tool} />
+        )
+      )}
+    </div>
+  );
+}
+
 class AgentOperationCancelled extends Error {}
 
-export function AgentPanel({ visible }: { visible: boolean }) {
+function AgentPanelTab({
+  tabId,
+  visible,
+  active,
+  onRunningChange,
+}: {
+  tabId: string | null;
+  visible: boolean;
+  active: boolean;
+  onRunningChange: (tabId: string | null, running: boolean) => void;
+}) {
   const t = useT();
+  const panelExposed = visible && active;
   const tabs = useApp((s) => s.tabs);
-  const activeTabId = useApp((s) => s.activeTabId);
   const sftpContext = useApp((s) => s.sftpContext);
   const dockPosition = useApp((s) => s.agentDockPosition);
   const setDockPosition = useApp((s) => s.setAgentDockPosition);
   const setAgentPanelOpen = useApp((s) => s.setAgentPanelOpen);
-  const setAgentRunning = useApp((s) => s.setAgentRunning);
 
   const connectedTabs = useMemo(() => {
     const seen = new Set<string>();
@@ -218,11 +288,10 @@ export function AgentPanel({ visible }: { visible: boolean }) {
     return result;
   }, [tabs]);
 
-  const defaultConnectionId = selectMonitorConnection(
-    sftpContext,
-    tabs,
-    activeTabId
-  );
+  const defaultConnectionId = tabId
+    ? tabs.find((tab) => tab.id === tabId && tab.status === "connected")
+        ?.connectionId ?? null
+    : selectMonitorConnection(sftpContext, tabs, null);
   const [pinnedConnectionId, setPinnedConnectionId] = useState<string | null>(
     null
   );
@@ -231,7 +300,7 @@ export function AgentPanel({ visible }: { visible: boolean }) {
     (pinnedConnectionId &&
     connectedTabs.some((item) => item.connectionId === pinnedConnectionId)
       ? pinnedConnectionId
-      : defaultConnectionId ?? connectedTabs[0]?.connectionId) ?? null;
+      : defaultConnectionId) ?? null;
 
   const parallelTargets = useMemo(
     () =>
@@ -299,6 +368,10 @@ export function AgentPanel({ visible }: { visible: boolean }) {
   const skipConnectionHistoryResetRef = useRef(false);
   const tRef = useRef(t);
   tRef.current = t;
+  const timeline = useMemo(
+    () => buildAgentTimeline(messages, toolCalls),
+    [messages, toolCalls]
+  );
 
   const installedHarnesses = useMemo(
     () => harnesses.filter((item) => item.installed && item.enabled && item.compatible),
@@ -423,9 +496,9 @@ export function AgentPanel({ visible }: { visible: boolean }) {
   };
 
   useEffect(() => {
-    if (!visible) return;
+    if (!panelExposed) return;
     void refreshHistory();
-  }, [visible]);
+  }, [panelExposed]);
 
   useEffect(() => {
     if (previousConnectionRef.current !== selectedConnectionId) return;
@@ -486,7 +559,7 @@ export function AgentPanel({ visible }: { visible: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!panelExposed) return;
     let cancelled = false;
     setHarnessesLoading(true);
     setHarnessError("");
@@ -504,7 +577,7 @@ export function AgentPanel({ visible }: { visible: boolean }) {
     return () => {
       cancelled = true;
     };
-  }, [visible]);
+  }, [panelExposed]);
 
   useEffect(() => {
     const sync = () => {
@@ -517,23 +590,24 @@ export function AgentPanel({ visible }: { visible: boolean }) {
   }, []);
 
   useEffect(() => {
-    setAgentRunning(
+    onRunningChange(
+      tabId,
       busy ||
         sessionStatus === "starting" ||
         sessionStatus === "running" ||
         sessionStatus === "stopping"
     );
-  }, [busy, sessionStatus, setAgentRunning]);
+  }, [busy, sessionStatus, onRunningChange, tabId]);
 
   useEffect(() => {
     return () => {
-      setAgentRunning(false);
+      onRunningChange(tabId, false);
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
         idleTimerRef.current = null;
       }
     };
-  }, [setAgentRunning]);
+  }, [onRunningChange, tabId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
@@ -1081,7 +1155,6 @@ export function AgentPanel({ visible }: { visible: boolean }) {
         serverLabel: target.name,
       })),
     ]);
-    setToolCalls([]);
     setApprovals([]);
     setUsage(null);
     setModelInfo(null);
@@ -1226,7 +1299,6 @@ export function AgentPanel({ visible }: { visible: boolean }) {
           pending: true,
         },
       ]);
-      setToolCalls([]);
       setApprovals([]);
       setUsage(null);
       setSessionStatus("running");
@@ -1480,10 +1552,10 @@ export function AgentPanel({ visible }: { visible: boolean }) {
     <aside
       className={
         "workspace-agent-panel" +
-        (visible ? "" : " is-hidden") +
+        (panelExposed ? "" : " is-hidden") +
         (!canUseHarness ? " is-unavailable" : "")
       }
-      aria-hidden={!visible}
+      aria-hidden={!panelExposed}
     >
       <div className="agent-panel__head">
         <div className="agent-panel__title-row">
@@ -1788,45 +1860,44 @@ export function AgentPanel({ visible }: { visible: boolean }) {
                 </div>
               </div>
             ) : (
-              messages.map((message) => (
-                <div
-                  key={message.id}
-                  className={
-                    "agent-msg agent-msg--" +
-                    (message.role === "user" ? "user" : "assistant")
-                  }
-                >
-                  <div className="agent-msg__role">
-                    {message.role === "user"
-                      ? t("agent.roleUser")
-                      : t("agent.roleAssistant")}
-                    {message.serverLabel && (
-                      <span className="agent-msg__server" title={message.serverLabel}>
-                        {message.serverLabel}
-                      </span>
-                    )}
+              timeline.map((item) =>
+                item.kind === "tools" ? (
+                  <AgentToolRun key={item.id} tools={item.tools} />
+                ) : (
+                  <div
+                    key={item.message.id}
+                    className={
+                      "agent-msg agent-msg--" +
+                      (item.message.role === "user" ? "user" : "assistant")
+                    }
+                  >
+                    <div className="agent-msg__role">
+                      {item.message.role === "user"
+                        ? t("agent.roleUser")
+                        : t("agent.roleAssistant")}
+                      {item.message.serverLabel && (
+                        <span
+                          className="agent-msg__server"
+                          title={item.message.serverLabel}
+                        >
+                          {item.message.serverLabel}
+                        </span>
+                      )}
+                    </div>
+                    <div className="agent-msg__content">
+                      {item.message.pending && !item.message.content ? (
+                        <span className="agent-thinking">
+                          {t("agent.thinking")}
+                        </span>
+                      ) : item.message.role === "assistant" ? (
+                        renderAgentMarkdown(item.message.content)
+                      ) : (
+                        item.message.content
+                      )}
+                    </div>
                   </div>
-                  <div className="agent-msg__content">
-                    {message.pending && !message.content ? (
-                      <span className="agent-thinking">
-                        {t("agent.thinking")}
-                      </span>
-                    ) : message.role === "assistant" ? (
-                      renderAgentMarkdown(message.content)
-                    ) : (
-                      message.content
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-
-            {toolCalls.length > 0 && (
-              <div className="agent-tools">
-                {toolCalls.map((tool) => (
-                  <AgentToolCard key={tool.key} tool={tool} />
-                ))}
-              </div>
+                )
+              )
             )}
 
             {approvals.map((approval) => (
@@ -2129,5 +2200,70 @@ export function AgentPanel({ visible }: { visible: boolean }) {
         </>
       )}
     </aside>
+  );
+}
+
+export function AgentPanel({ visible }: { visible: boolean }) {
+  const tabs = useApp((s) => s.tabs);
+  const activeTabId = useApp((s) => s.activeTabId);
+  const setAgentRunning = useApp((s) => s.setAgentRunning);
+  const visitedRef = useRef<Set<string>>(new Set());
+  if (activeTabId) {
+    visitedRef.current.add(activeTabId);
+  }
+  const openIds = new Set(tabs.map((tab) => tab.id));
+  const visitedIds = Array.from(visitedRef.current).filter((id) =>
+    openIds.has(id)
+  );
+  const activeId =
+    activeTabId && openIds.has(activeTabId) ? activeTabId : null;
+  const [runningTabs, setRunningTabs] = useState<Set<string | null>>(
+    () => new Set()
+  );
+  const handleRunningChange = useCallback(
+    (tabId: string | null, running: boolean) => {
+      setRunningTabs((prev) => {
+        if (prev.has(tabId) === running) return prev;
+        const next = new Set(prev);
+        if (running) {
+          next.add(tabId);
+        } else {
+          next.delete(tabId);
+        }
+        return next;
+      });
+    },
+    []
+  );
+  useEffect(() => {
+    setAgentRunning(runningTabs.size > 0);
+  }, [runningTabs, setAgentRunning]);
+  useEffect(() => {
+    return () => setAgentRunning(false);
+  }, [setAgentRunning]);
+
+  if (visitedIds.length === 0) {
+    return (
+      <AgentPanelTab
+        key="agent-empty"
+        tabId={null}
+        visible={visible}
+        active
+        onRunningChange={handleRunningChange}
+      />
+    );
+  }
+  return (
+    <>
+      {visitedIds.map((id) => (
+        <AgentPanelTab
+          key={id}
+          tabId={id}
+          visible={visible}
+          active={id === activeId}
+          onRunningChange={handleRunningChange}
+        />
+      ))}
+    </>
   );
 }

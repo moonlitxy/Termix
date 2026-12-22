@@ -1153,36 +1153,53 @@ pub fn harness_settings_set(
     crate::harness::set_settings(&state.db, &state.data_dir, input)
 }
 
+async fn list_harness_views(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
+    let resource_dir = app.path().resource_dir().ok();
+    crate::harness::list_plugins_with_bundled(
+        &state.db,
+        &state.data_dir,
+        resource_dir.as_deref(),
+    )
+    .await
+}
+
 #[tauri::command]
 pub async fn harness_list(
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
-    crate::harness::list_plugins(&state.db, &state.data_dir).await
+    list_harness_views(&app, &state).await
 }
 
 #[tauri::command]
 pub async fn harness_refresh(
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
-    crate::harness::list_plugins(&state.db, &state.data_dir).await
+    list_harness_views(&app, &state).await
 }
 
 #[tauri::command]
 pub async fn harness_set_path(
     input: HarnessSetPathInput,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
     crate::harness::set_manual_path(&state.db, input)?;
-    crate::harness::list_plugins(&state.db, &state.data_dir).await
+    list_harness_views(&app, &state).await
 }
 
 #[tauri::command]
 pub async fn harness_set_version(
     input: HarnessSetVersionInput,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
     crate::harness::set_fixed_version(&state.db, &state.data_dir, input)?;
-    crate::harness::list_plugins(&state.db, &state.data_dir).await
+    list_harness_views(&app, &state).await
 }
 
 #[tauri::command]
@@ -1230,16 +1247,18 @@ pub async fn harness_check_update(
 #[tauri::command]
 pub async fn harness_plugin_import(
     source_dir: String,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
     crate::harness::import_plugin_package(&state.data_dir, Path::new(source_dir.trim()))?;
-    crate::harness::list_plugins(&state.db, &state.data_dir).await
+    list_harness_views(&app, &state).await
 }
 
 #[tauri::command]
 pub async fn harness_plugin_import_zip(
     zip_path: String,
     expected_sha256: Option<String>,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
     crate::harness::import_plugin_package_zip(
@@ -1247,16 +1266,31 @@ pub async fn harness_plugin_import_zip(
         Path::new(zip_path.trim()),
         expected_sha256.as_deref(),
     )?;
-    crate::harness::list_plugins(&state.db, &state.data_dir).await
+    list_harness_views(&app, &state).await
+}
+
+#[tauri::command]
+pub async fn harness_plugin_install_bundled(
+    plugin_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
+    let resource_dir = app
+        .path()
+        .resource_dir()
+        .map_err(|e| format!("无法定位应用资源目录：{e}"))?;
+    crate::harness::install_bundled_plugin(&state.data_dir, &resource_dir, &plugin_id)?;
+    list_harness_views(&app, &state).await
 }
 
 #[tauri::command]
 pub async fn harness_plugin_rollback(
     plugin_id: String,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::harness::HarnessPluginView>, String> {
     crate::harness::rollback_plugin_package(&state.data_dir, &plugin_id)?;
-    crate::harness::list_plugins(&state.db, &state.data_dir).await
+    list_harness_views(&app, &state).await
 }
 
 #[tauri::command]

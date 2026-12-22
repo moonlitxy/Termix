@@ -1061,6 +1061,25 @@ fn migrate_managed_harnesses(db: &Db, old_dir: &Path, new_dir: &Path) -> Result<
 }
 
 pub async fn list_plugins(db: &Db, data_dir: &Path) -> Result<Vec<HarnessPluginView>, String> {
+    list_plugins_with_bundled(db, data_dir, None).await
+}
+
+fn bundled_plugin_root(resource_dir: &Path) -> Option<PathBuf> {
+    [
+        resource_dir
+            .join("resources")
+            .join("harness-plugins"),
+        resource_dir.join("harness-plugins"),
+    ]
+    .into_iter()
+    .find(|path| path.is_dir())
+}
+
+pub async fn list_plugins_with_bundled(
+    db: &Db,
+    data_dir: &Path,
+    resource_dir: Option<&Path>,
+) -> Result<Vec<HarnessPluginView>, String> {
     let settings = get_settings(db, data_dir);
     let install_dir = PathBuf::from(&settings.install_dir);
     let root = plugin_root(data_dir);
@@ -1100,6 +1119,30 @@ pub async fn list_plugins(db: &Db, data_dir: &Path) -> Result<Vec<HarnessPluginV
         .into_iter()
         .map(|plugin| (plugin.manifest.id.clone(), plugin))
         .collect();
+    let mut bundled: HashMap<String, LoadedPlugin> = HashMap::new();
+    if let Some(resource_dir) = resource_dir {
+        if let Some(bundle_root) = bundled_plugin_root(resource_dir) {
+            match scan_plugins(&bundle_root) {
+                Ok(bundle_scan) => {
+                    for issue in &bundle_scan.issues {
+                        log::warn!(
+                            "harness: bundled plugin manifest issue at {}: {}",
+                            issue.path.display(),
+                            issue.message
+                        );
+                    }
+                    for plugin in bundle_scan.plugins {
+                        bundled
+                            .entry(plugin.manifest.id.clone())
+                            .or_insert(plugin);
+                    }
+                }
+                Err(error) => {
+                    log::warn!("harness: failed to scan bundled plugins: {error}");
+                }
+            }
+        }
+    }
 
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -1136,6 +1179,8 @@ pub async fn list_plugins(db: &Db, data_dir: &Path) -> Result<Vec<HarnessPluginV
             views.push(
                 build_loaded_view(db, &install_dir, plugin, stored.get(&descriptor.id)).await,
             );
+        } else if let Some(plugin) = bundled.get(&descriptor.id) {
+            views.push(build_bundled_available_view(db, &install_dir, plugin).await);
         } else {
             let mut view = HarnessPluginView {
                 id: descriptor.id.clone(),
@@ -1178,6 +1223,13 @@ pub async fn list_plugins(db: &Db, data_dir: &Path) -> Result<Vec<HarnessPluginV
         views.push(
             build_loaded_view(db, &install_dir, plugin, stored.get(&plugin.manifest.id)).await,
         );
+    }
+    for plugin in bundled.values() {
+        if seen.contains(&plugin.manifest.id) {
+            continue;
+        }
+        seen.insert(plugin.manifest.id.clone());
+        views.push(build_bundled_available_view(db, &install_dir, plugin).await);
     }
     for view in &mut views {
         view.can_rollback = !list_plugin_backups(data_dir, &view.id).is_empty();
@@ -1237,6 +1289,42 @@ fn is_update_available(current: Option<&str>, latest: Option<&SemVer>) -> bool {
             .unwrap_or(false),
         _ => false,
     }
+}
+
+async fn build_bundled_available_view(
+    db: &Db,
+    install_dir: &Path,
+    plugin: &LoadedPlugin,
+) -> HarnessPluginView {
+    let manifest = &plugin.manifest;
+    let mut view = HarnessPluginView {
+        id: manifest.id.clone(),
+        name: manifest.name.clone(),
+        plugin_version: manifest.plugin_version.clone(),
+        protocol: manifest.protocol.clone(),
+        license: manifest.license.clone(),
+        installed: false,
+        enabled: true,
+        adapter_path: None,
+        harness_name: manifest.harness.name.clone(),
+        reuse_local: manifest.harness.reuse_local,
+        min_version: manifest.harness.min_version.clone(),
+        supported_version_range: manifest.harness.supported_version_range.clone(),
+        detected_path: None,
+        detected_version: None,
+        source: None,
+        compatible: false,
+        install_hint: Some(format!("点击“安装插件”即可安装 {}", manifest.name)),
+        error: None,
+        warning: None,
+        download_supported: manifest.harness.version_index.is_some(),
+        managed_versions: Vec::new(),
+        active_version: None,
+        fixed_version: None,
+        can_rollback: false,
+    };
+    apply_detection(db, install_dir, &mut view).await;
+    view
 }
 
 async fn build_loaded_view(
@@ -1607,6 +1695,27 @@ pub fn remove_plugin(db: &Db, data_dir: &Path, plugin_id: &str) -> Result<(), St
         }
     }
     db.remove_harness_plugin(plugin_id)
+}
+
+/// 从当前安装包内置资源目录安装 Harness 插件。
+pub fn install_bundled_plugin(
+    data_dir: &Path,
+    resource_dir: &Path,
+    plugin_id: &str,
+) -> Result<String, String> {
+    validate_plugin_id(plugin_id)?;
+    let root = bundled_plugin_root(resource_dir).ok_or_else(|| {
+        format!(
+            "当前平台的安装包未内置 {plugin_id} 插件，请重新安装完整版本或手动导入插件包"
+        )
+    })?;
+    let source = root.join(plugin_id);
+    if !source.join(registry::PLUGIN_MANIFEST_NAME).is_file() {
+        return Err(format!(
+            "当前平台的安装包未内置 {plugin_id} 插件，请重新安装完整版本或手动导入插件包"
+        ));
+    }
+    import_plugin_package(data_dir, &source)
 }
 
 /// 从 ZIP 包导入独立 Harness 插件包。
@@ -2673,6 +2782,71 @@ mod tests {
         assert_eq!(manifest.protocol, "acp");
         assert!(manifest.acp.is_some());
         let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn installs_bundled_plugin_from_resource_dir() {
+        let data = temp_dir("bundled-plugin-data");
+        let resources = temp_dir("bundled-plugin-resources");
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("plugins")
+            .join("harnesses")
+            .join("opencode-acp");
+        let bundled = resources
+            .join("resources")
+            .join("harness-plugins")
+            .join("opencode-acp");
+        fs::create_dir_all(&bundled).unwrap();
+        for file in ["harness.json", "acp-config.json"] {
+            fs::copy(source.join(file), bundled.join(file)).unwrap();
+        }
+        assert_eq!(
+            install_bundled_plugin(&data, &resources, "opencode-acp").unwrap(),
+            "opencode-acp"
+        );
+        assert!(plugin_root(&data)
+            .join("opencode-acp")
+            .join("harness.json")
+            .is_file());
+        assert!(install_bundled_plugin(&data, &resources, "../escape").is_err());
+        let _ = fs::remove_dir_all(data);
+        let _ = fs::remove_dir_all(resources);
+    }
+
+    #[tokio::test]
+    async fn discovers_bundled_plugin_without_builtin_descriptor() {
+        let db = Db::open(":memory:").unwrap();
+        let data = temp_dir("bundled-discover-data");
+        let resources = temp_dir("bundled-discover-resources");
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("plugins")
+            .join("harnesses")
+            .join("opencode-acp");
+        let bundled = resources
+            .join("resources")
+            .join("harness-plugins")
+            .join("opencode-acp");
+        fs::create_dir_all(&bundled).unwrap();
+        for file in ["harness.json", "acp-config.json"] {
+            fs::copy(source.join(file), bundled.join(file)).unwrap();
+        }
+
+        let without_bundle = list_plugins(&db, &data).await.unwrap();
+        assert!(!without_bundle.iter().any(|view| view.id == "opencode-acp"));
+        let with_bundle = list_plugins_with_bundled(&db, &data, Some(&resources))
+            .await
+            .unwrap();
+        let discovered = with_bundle
+            .iter()
+            .find(|view| view.id == "opencode-acp")
+            .expect("bundled plugin should be discovered without app code changes");
+        assert!(!discovered.installed);
+        assert_eq!(discovered.harness_name, "opencode");
+        assert_eq!(discovered.protocol, "acp");
+        let _ = fs::remove_dir_all(data);
+        let _ = fs::remove_dir_all(resources);
     }
 
     #[cfg(unix)]

@@ -143,6 +143,7 @@ describe("ipc command wrappers", () => {
     ipc.harnessInstall("opencode");
     ipc.harnessCheckUpdate("opencode");
     ipc.harnessPluginImportZip("/tmp/opencode-plugin.zip");
+    ipc.harnessPluginInstallBundled("codex");
     ipc.pickFile("");
     ipc.harnessRemove("opencode");
     ipc.agentSessionStart({
@@ -175,6 +176,7 @@ describe("ipc command wrappers", () => {
       "harness_install",
       "harness_check_update",
       "harness_plugin_import_zip",
+      "harness_plugin_install_bundled",
       "pick_file",
       "harness_remove",
       "agent_session_start",
@@ -189,6 +191,9 @@ describe("ipc command wrappers", () => {
     });
     expect(mocks.invoke).toHaveBeenCalledWith("agent_cancel", {
       sessionId: "s",
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith("harness_plugin_install_bundled", {
+      pluginId: "codex",
     });
   });
 

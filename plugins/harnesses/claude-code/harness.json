@@ -2,7 +2,7 @@
   "id": "claude-code",
   "kind": "harness-plugin",
   "name": "Claude Code",
-  "pluginVersion": "1.0.0",
+  "pluginVersion": "1.0.2",
   "license": "Commercial",
   "homepage": "https://claude.com/claude-code",
   "protocol": "termix-harness-v1",
@@ -33,7 +33,8 @@
     "AWS_REGION",
     "AWS_DEFAULT_REGION",
     "GOOGLE_APPLICATION_CREDENTIALS",
-    "CLOUD_ML_REGION"
+    "CLOUD_ML_REGION",
+    "CLAUDE_CONFIG_DIR"
   ],
   "capabilities": ["streaming", "tools", "cancel", "session"]
 }

@@ -53,6 +53,12 @@ The adapter speaks UTF-8 JSONL on stdin/stdout. It handles `initialize`,
 - The adapter launches Claude with built-in tools disabled (`--tools ""`),
   disallowed local tools, permission mode `dontAsk`, no session persistence and
   no slash commands/settings sources.
+- To preserve an existing Claude Code login/provider configuration without
+  loading user hooks or plugins, the adapter reads only the string `env` map
+  from `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`) and
+  forwards provider/auth/model variables to the child process. Process-critical
+  variables such as `HOME`, `PATH`, `LD_*`, `DYLD_*` and Termix's MCP token are
+  never overridden.
 - Only Termix MCP tools are allowed. The per-session MCP endpoint and token are
   injected through a 0600 config file referenced by `--mcp-config` with
   `--strict-mcp-config`; SSH credentials and connection IDs are never passed to

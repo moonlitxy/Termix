@@ -3,6 +3,34 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PLUGIN_ID="${1:-opencode}"
+if [[ "$PLUGIN_ID" == --* ]]; then
+  echo "usage: $0 <plugin-id> [--install] [--data-dir <termix-data-dir>]" >&2
+  exit 2
+fi
+shift || true
+INSTALL=0
+DATA_DIR=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --install)
+      INSTALL=1
+      shift
+      ;;
+    --data-dir)
+      if [[ $# -lt 2 ]]; then
+        echo "--data-dir requires a path" >&2
+        exit 2
+      fi
+      DATA_DIR="$2"
+      shift 2
+      ;;
+    *)
+      echo "unknown option: $1" >&2
+      echo "usage: $0 <plugin-id> [--install] [--data-dir <termix-data-dir>]" >&2
+      exit 2
+      ;;
+  esac
+done
 PLUGIN_DIR="$ROOT/plugins/harnesses/$PLUGIN_ID"
 ADAPTER_DIR="$PLUGIN_DIR/adapter"
 
@@ -27,6 +55,8 @@ case "$SYSTEM:$MACHINE" in
   Darwin:x86_64) PLATFORM="darwin-x64" ;;
   Linux:x86_64) PLATFORM="linux-x64" ;;
   Linux:aarch64 | Linux:arm64) PLATFORM="linux-arm64" ;;
+  MINGW*:x86_64 | MSYS*:x86_64 | CYGWIN*:x86_64) PLATFORM="windows-x64" ;;
+  MINGW*:aarch64 | MSYS*:aarch64 | CYGWIN*:aarch64) PLATFORM="windows-arm64" ;;
   *)
     echo "unsupported packaging host: $SYSTEM $MACHINE" >&2
     exit 1
@@ -44,9 +74,15 @@ if [[ "$IS_ACP" -eq 0 ]]; then
     BIN_NAME="termix-harness-$PLUGIN_ID"
   fi
   ADAPTER_BIN="$ADAPTER_DIR/target/release/$BIN_NAME"
+  if [[ ! -f "$ADAPTER_BIN" && -f "$ADAPTER_BIN.exe" ]]; then
+    ADAPTER_BIN="$ADAPTER_BIN.exe"
+  fi
   if [[ ! -x "$ADAPTER_BIN" ]]; then
     echo "adapter binary not found: $ADAPTER_BIN" >&2
     exit 1
+  fi
+  if [[ "$ADAPTER_BIN" == *.exe ]]; then
+    BIN_NAME="$BIN_NAME.exe"
   fi
 fi
 
@@ -107,3 +143,39 @@ fi
 
 echo "plugin package: $OUTPUT"
 echo "digest: $(cat "$OUTPUT.sha256")"
+
+if [[ "$INSTALL" -eq 0 ]]; then
+  exit 0
+fi
+
+if [[ -z "$DATA_DIR" ]]; then
+  if [[ -n "${TERMIX_DATA_DIR:-}" ]]; then
+    DATA_DIR="$TERMIX_DATA_DIR"
+  elif [[ -d "$ROOT/.termix-data" ]]; then
+    DATA_DIR="$ROOT/.termix-data"
+  elif [[ "$SYSTEM" == "Darwin" ]]; then
+    DATA_DIR="$HOME/Library/Application Support/com.termix.client"
+  elif [[ "$SYSTEM" == MINGW* || "$SYSTEM" == MSYS* || "$SYSTEM" == CYGWIN* ]]; then
+    DATA_DIR="${APPDATA:-$HOME/AppData/Roaming}/com.termix.client"
+  else
+    DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/com.termix.client"
+  fi
+fi
+
+PLUGIN_ROOT="$DATA_DIR/harness-plugins"
+DESTINATION="$PLUGIN_ROOT/$PLUGIN_ID"
+mkdir -p "$PLUGIN_ROOT"
+if [[ -d "$DESTINATION" ]]; then
+  BACKUP_ROOT="$DATA_DIR/harness-plugin-backups/$PLUGIN_ID"
+  mkdir -p "$BACKUP_ROOT"
+  BACKUP_NAME="$(printf '%020d' "$(( $(date +%s) * 1000 ))")-manual-$$"
+  mv "$DESTINATION" "$BACKUP_ROOT/$BACKUP_NAME"
+fi
+mkdir -p "$DESTINATION"
+cp -R "$PACKAGE_ROOT/." "$DESTINATION/"
+if [[ -d "$DESTINATION/bin" ]]; then
+  chmod 755 "$DESTINATION/bin/"* 2>/dev/null || true
+fi
+
+echo "installed plugin: $DESTINATION"
+echo "next: Termix → 设置 → Agent → Harness 管理 → 重新检测"

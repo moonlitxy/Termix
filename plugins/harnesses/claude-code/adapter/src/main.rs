@@ -1274,6 +1274,66 @@ fn sanitize_server_name(name: &str) -> String {
     }
 }
 
+fn is_safe_claude_settings_env_key(key: &str) -> bool {
+    if key.is_empty() || key.contains('=') || key.contains('\0') {
+        return false;
+    }
+    let upper = key.to_ascii_uppercase();
+    !matches!(
+        upper.as_str(),
+        "HOME"
+            | "USERPROFILE"
+            | "PATH"
+            | "PATHEXT"
+            | "TEMP"
+            | "TMP"
+            | "LANG"
+            | "LC_ALL"
+            | "PWD"
+            | "OLDPWD"
+            | "LD_PRELOAD"
+            | "LD_LIBRARY_PATH"
+            | "NODE_OPTIONS"
+            | "BASH_ENV"
+            | "ENV"
+    ) && !upper.starts_with("DYLD_")
+        && !upper.starts_with("LD_")
+        && !upper.starts_with("TERMIX_HARNESS_")
+}
+
+fn read_claude_settings_env(path: &Path) -> Vec<(String, String)> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    let Some(env) = value.get("env").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    env.iter()
+        .filter_map(|(key, value)| {
+            let value = value.as_str()?;
+            is_safe_claude_settings_env_key(key)
+                .then(|| (key.clone(), value.to_string()))
+        })
+        .collect()
+}
+
+fn load_claude_settings_env() -> Vec<(String, String)> {
+    let settings_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|home| PathBuf::from(home).join(".claude"))
+        });
+    let Some(settings_dir) = settings_dir else {
+        return Vec::new();
+    };
+    read_claude_settings_env(&settings_dir.join("settings.json"))
+}
+
 fn build_claude_command(
     harness: &HarnessSelection,
     workspace_dir: &Path,
@@ -1317,6 +1377,9 @@ fn build_claude_command(
     command.stdin(Stdio::piped());
     command.stdout(Stdio::piped());
     command.stderr(Stdio::piped());
+    for (key, value) in load_claude_settings_env() {
+        command.env(key, value);
+    }
     command.env(
         "TERMIX_HARNESS_MCP_TOKEN",
         mcp.map(|value| value.token.as_str()).unwrap_or(""),
@@ -1532,5 +1595,47 @@ mod tests {
             .any(|pair| pair == ["--output-format", "stream-json"]));
         assert!(args.windows(2).any(|pair| pair == ["--tools", ""]));
         assert!(!args.iter().any(|arg| arg == "--dangerously-skip-permissions"));
+    }
+
+    #[test]
+    fn loads_provider_env_from_claude_settings_and_skips_process_overrides() {
+        let dir = std::env::temp_dir().join(format!(
+            "termix-claude-settings-env-{}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("settings.json");
+        fs::write(
+            &path,
+            r#"{
+              "env": {
+                "ANTHROPIC_AUTH_TOKEN": "test-token",
+                "ANTHROPIC_BASE_URL": "https://example.test",
+                "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "8192",
+                "HOME": "/tmp/override",
+                "LD_PRELOAD": "/tmp/lib.so",
+                "TERMIX_HARNESS_MCP_TOKEN": "override"
+              }
+            }"#,
+        )
+        .unwrap();
+        let env = read_claude_settings_env(&path);
+        assert!(env.contains(&("ANTHROPIC_AUTH_TOKEN".into(), "test-token".into())));
+        assert!(env.contains(&(
+            "ANTHROPIC_BASE_URL".into(),
+            "https://example.test".into()
+        )));
+        assert!(env.contains(&(
+            "CLAUDE_CODE_MAX_OUTPUT_TOKENS".into(),
+            "8192".into()
+        )));
+        assert!(!env.iter().any(|(key, _)| {
+            matches!(
+                key.as_str(),
+                "HOME" | "LD_PRELOAD" | "TERMIX_HARNESS_MCP_TOKEN"
+            )
+        }));
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_dir_all(dir);
     }
 }

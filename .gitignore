@@ -3,6 +3,7 @@ dist
 coverage
 src-tauri/target
 src-tauri/gen
+src-tauri/resources/harness-plugins/
 plugins/**/target
 .termix-data
 tmp/

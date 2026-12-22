@@ -163,6 +163,22 @@ pub fn version_compatible(
     Ok(true)
 }
 
+/// 版本范围写 `*` 表示不校验版本：即使读不到版本号也允许使用。
+fn has_version_constraints(
+    min_version: Option<&str>,
+    supported_range: Option<&str>,
+) -> bool {
+    let range = supported_range.map(str::trim).unwrap_or("");
+    if range == "*" {
+        return false;
+    }
+    let has_min = min_version
+        .map(str::trim)
+        .map(|value| !value.is_empty())
+        .unwrap_or(false);
+    has_min || !range.is_empty()
+}
+
 pub fn extract_semver(text: &str) -> Option<SemVer> {
     for token in text.split_whitespace() {
         for piece in token.split(|c: char| matches!(c, '=' | ':' | ',' | '(' | ')' | ';')) {
@@ -296,15 +312,58 @@ fn default_common_dirs(executable_name: &str) -> Vec<PathBuf> {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from);
+    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let app_data = std::env::var_os("APPDATA").map(PathBuf::from);
+    let nvm_symlink = std::env::var_os("NVM_SYMLINK").map(PathBuf::from);
+    build_common_dirs(
+        executable_name,
+        home.as_deref(),
+        cfg!(windows),
+        local_app_data.as_deref(),
+        app_data.as_deref(),
+        nvm_symlink.as_deref(),
+    )
+}
+
+fn append_nvm_node_bins(home: &Path, dirs: &mut Vec<PathBuf>) {
+    let versions_dir = home.join(".nvm").join("versions").join("node");
+    let Ok(entries) = std::fs::read_dir(&versions_dir) else {
+        return;
+    };
+    let mut bins: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path().join("bin"))
+        .filter(|bin| bin.is_dir())
+        .collect();
+    bins.sort();
+    bins.reverse();
+    dirs.extend(bins);
+}
+
+fn build_common_dirs(
+    executable_name: &str,
+    home: Option<&Path>,
+    windows: bool,
+    local_app_data: Option<&Path>,
+    app_data: Option<&Path>,
+    nvm_symlink: Option<&Path>,
+) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if cfg!(windows) {
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            let local = PathBuf::from(local);
+    if windows {
+        if let Some(local) = local_app_data {
             dirs.push(local.join("Programs"));
             dirs.push(local.join("Microsoft").join("WinGet").join("Links"));
+            dirs.push(local.join("pnpm"));
         }
-        if let Some(roaming) = std::env::var_os("APPDATA") {
-            dirs.push(PathBuf::from(roaming).join("npm"));
+        if let Some(roaming) = app_data {
+            dirs.push(roaming.join("npm"));
+            dirs.push(roaming.join("nvm").join("current"));
+        }
+        if let Some(link) = nvm_symlink {
+            dirs.push(link.to_path_buf());
+        }
+        if let Some(home) = home {
+            dirs.push(home.join("scoop").join("shims"));
         }
     } else {
         dirs.push(PathBuf::from("/opt/homebrew/bin"));
@@ -312,6 +371,20 @@ fn default_common_dirs(executable_name: &str) -> Vec<PathBuf> {
         dirs.push(PathBuf::from(
             "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
         ));
+        if let Some(home) = home {
+            dirs.push(home.join(".volta").join("bin"));
+            dirs.push(home.join(".asdf").join("shims"));
+            dirs.push(
+                home.join(".fnm")
+                    .join("aliases")
+                    .join("default")
+                    .join("bin"),
+            );
+            dirs.push(home.join(".local").join("share").join("pnpm"));
+            dirs.push(home.join("Library").join("pnpm"));
+            dirs.push(home.join(".yarn").join("bin"));
+            append_nvm_node_bins(home, &mut dirs);
+        }
     }
     if let Some(home) = home {
         dirs.push(home.join(".local").join("bin"));
@@ -839,21 +912,15 @@ async fn detect_harness_with_rules(
         let mut warning = candidate.warning.clone();
         let mut version: Option<String> = None;
         let mut version_warning: Option<String> = None;
+        let has_constraints = has_version_constraints(
+            request.min_version.as_deref(),
+            request.supported_version_range.as_deref(),
+        );
 
         if candidate.kind == ExecutableKind::Native {
             match probe_candidate(&candidate, request.version_timeout).await {
                 Some((parsed_version, _)) => {
                     version = Some(parsed_version.to_string());
-                    let has_constraints = request
-                        .min_version
-                        .as_deref()
-                        .map(|value| !value.trim().is_empty())
-                        .unwrap_or(false)
-                        || request
-                            .supported_version_range
-                            .as_deref()
-                            .map(|value| !value.trim().is_empty())
-                            .unwrap_or(false);
                     if has_constraints {
                         match version_compatible(
                             parsed_version,
@@ -878,21 +945,11 @@ async fn detect_harness_with_rules(
                     }
                 }
                 None => {
-                    if candidate.managed_version.is_some() {
+                    if candidate.managed_version.is_some() && has_constraints {
                         version_warning =
                             Some("无法读取真实版本，不能使用托管目录名替代版本校验".into());
                     }
-                    let constrained = request
-                        .min_version
-                        .as_deref()
-                        .map(|value| !value.trim().is_empty())
-                        .unwrap_or(false)
-                        || request
-                            .supported_version_range
-                            .as_deref()
-                            .map(|value| !value.trim().is_empty())
-                            .unwrap_or(false);
-                    if constrained {
+                    if has_constraints {
                         compatible = false;
                         if version_warning.is_none() {
                             version_warning = Some("无法读取版本，不能验证兼容范围".into());
@@ -1063,6 +1120,18 @@ mod tests {
     }
 
     #[test]
+    fn wildcard_range_disables_version_constraints() {
+        assert!(!has_version_constraints(Some("0.0.0"), Some("*")));
+        assert!(!has_version_constraints(Some("99.0.0"), Some(" * ")));
+        assert!(has_version_constraints(
+            Some("2.0.0"),
+            Some(">=2.0.0 <3.0.0")
+        ));
+        assert!(has_version_constraints(None, Some(">=1.0.0")));
+        assert!(!has_version_constraints(None, None));
+    }
+
+    #[test]
     fn extracts_version_from_common_cli_output() {
         assert_eq!(
             extract_semver("opencode v2.6.0 darwin-arm64"),
@@ -1073,6 +1142,61 @@ mod tests {
             Some(SemVer::parse("1.2.3").unwrap())
         );
         assert_eq!(extract_semver("no version here"), None);
+    }
+
+    #[test]
+    fn common_dirs_cover_macos_and_windows_install_locations() {
+        let home = temp_dir("common-dirs-home");
+        let nvm_bin = home
+            .join(".nvm")
+            .join("versions")
+            .join("node")
+            .join("v20.11.0")
+            .join("bin");
+        fs::create_dir_all(&nvm_bin).unwrap();
+        let mac_dirs = build_common_dirs("claude", Some(&home), false, None, None, None);
+        for expected in [
+            home.join(".local").join("bin"),
+            home.join(".claude").join("bin"),
+            home.join(".volta").join("bin"),
+            home.join("Library").join("pnpm"),
+            nvm_bin,
+        ] {
+            assert!(
+                mac_dirs.contains(&expected),
+                "macOS common dirs missing {}",
+                expected.display()
+            );
+        }
+        let opencode_dirs = build_common_dirs("opencode", Some(&home), false, None, None, None);
+        assert!(opencode_dirs.contains(&home.join(".opencode").join("bin")));
+
+        let local = PathBuf::from("C:/Users/tester/AppData/Local");
+        let roaming = PathBuf::from("C:/Users/tester/AppData/Roaming");
+        let nvm_link = PathBuf::from("C:/nvm/current");
+        let win_dirs = build_common_dirs(
+            "claude",
+            Some(Path::new("C:/Users/tester")),
+            true,
+            Some(&local),
+            Some(&roaming),
+            Some(&nvm_link),
+        );
+        for expected in [
+            roaming.join("npm"),
+            roaming.join("nvm").join("current"),
+            local.join("pnpm"),
+            nvm_link,
+            PathBuf::from("C:/Users/tester/scoop/shims"),
+            PathBuf::from("C:/Users/tester/.local/bin"),
+        ] {
+            assert!(
+                win_dirs.contains(&expected),
+                "Windows common dirs missing {}",
+                expected.display()
+            );
+        }
+        let _ = fs::remove_dir_all(home);
     }
 
     #[test]
@@ -1192,6 +1316,38 @@ mod tests {
         let outcome = detect_harness(&incompatible).await;
         assert!(outcome.chosen.is_none());
         assert!(outcome.candidates[0].compatible == false);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn wildcard_range_accepts_unreadable_version() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = temp_dir("wildcard");
+        let exe = root.join("fake-codex");
+        fs::write(&exe, b"#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        let request = DetectionRequest {
+            executable_name: "fake-codex".into(),
+            manual_path: None,
+            managed_dir: None,
+            fixed_managed_version: None,
+            last_used_version: None,
+            min_version: Some("99.0.0".into()),
+            supported_version_range: Some("*".into()),
+            path_entries: vec![],
+            common_dirs: vec![root.clone()],
+            pathext: vec![],
+            version_timeout: Duration::from_secs(2),
+        };
+        let outcome = detect_harness(&request).await;
+        let chosen = outcome
+            .chosen
+            .expect("wildcard range must accept a native binary");
+        assert!(chosen.compatible);
+        assert_eq!(chosen.version, None);
+        assert_eq!(chosen.path, exe);
         fs::remove_dir_all(root).ok();
     }
 

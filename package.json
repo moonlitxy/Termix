@@ -12,6 +12,7 @@
     "test:coverage": "vitest run --coverage",
     "test:ssh": "bash scripts/ssh-test.sh all",
     "test:harness-plugins": "bash scripts/test-harness-plugins.sh",
+    "prepare:harness-plugins": "node scripts/stage-harness-plugins.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {

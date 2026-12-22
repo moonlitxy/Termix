@@ -261,6 +261,10 @@ export const ipc = {
       zipPath,
       expectedSha256: expectedSha256 ?? null,
     }),
+  harnessPluginInstallBundled: (pluginId: string) =>
+    invoke<HarnessPluginView[]>("harness_plugin_install_bundled", {
+      pluginId,
+    }),
   harnessPluginRollback: (pluginId: string) =>
     invoke<HarnessPluginView[]>("harness_plugin_rollback", { pluginId }),
   harnessRemove: (pluginId: string) =>

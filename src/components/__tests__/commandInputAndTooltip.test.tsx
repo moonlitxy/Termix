@@ -121,6 +121,14 @@ describe("GlobalTooltip 与 CommandInput 交互回归", () => {
     expect(cssSrc).toContain("width: min(680px, calc(100% - 16px));");
   });
 
+  it("快捷命令与历史按钮重复点击可交替开关弹窗", () => {
+    expect(cmdInputSrc).toContain("const next = !histOpen;");
+    expect(cmdInputSrc).toContain("const next = !snippetsOpen;");
+    expect(cmdInputSrc).toContain("!historyBtnRef.current?.contains(target)");
+    expect(cmdInputSrc).toContain("!snippetsBtnRef.current?.contains(target)");
+    expect(cmdInputSrc).toContain("ref={snippetsBtnRef}");
+  });
+
   it("断线状态不再使用红色视觉污染命令输入条", () => {
     expect(cssSrc).toContain(".command-input.is-offline");
     expect(cssSrc).toContain("border-color: var(--border-neutral-l2)");

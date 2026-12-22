@@ -110,6 +110,12 @@ impl Db {
             );
             CREATE INDEX IF NOT EXISTS idx_agent_messages_session
                 ON agent_messages(session_id, id);
+            CREATE TABLE IF NOT EXISTS agent_message_turns (
+                session_id TEXT NOT NULL,
+                message_index INTEGER NOT NULL,
+                turn_id TEXT NOT NULL,
+                PRIMARY KEY (session_id, message_index)
+            );
             CREATE TABLE IF NOT EXISTS agent_tool_calls (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 session_id TEXT NOT NULL,
@@ -918,11 +924,26 @@ impl Db {
                         role: row.get(0)?,
                         content: row.get(1)?,
                         created_at: row.get(2)?,
+                        turn_id: None,
                     })
                 })
                 .map_err(|e| e.to_string())?;
             for row in rows {
                 messages.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+        if let Ok(mut stmt) = c.prepare(
+            "SELECT message_index, turn_id FROM agent_message_turns
+             WHERE session_id = ? ORDER BY message_index",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![id], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            }) {
+                for row in rows.flatten() {
+                    if let Some(message) = messages.get_mut(row.0.max(0) as usize) {
+                        message.turn_id = Some(row.1);
+                    }
+                }
             }
         }
         let mut tool_calls = Vec::new();
@@ -1001,7 +1022,12 @@ impl Db {
             params![input.id],
         )
         .map_err(|e| e.to_string())?;
-        for message in &input.messages {
+        tx.execute(
+            "DELETE FROM agent_message_turns WHERE session_id = ?",
+            params![input.id],
+        )
+        .map_err(|e| e.to_string())?;
+        for (index, message) in input.messages.iter().enumerate() {
             let created_at = message
                 .created_at
                 .filter(|value| *value > 0)
@@ -1012,6 +1038,19 @@ impl Db {
                 params![input.id, message.role, message.content, created_at],
             )
             .map_err(|e| e.to_string())?;
+            if let Some(turn_id) = message
+                .turn_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                tx.execute(
+                    "INSERT INTO agent_message_turns (session_id, message_index, turn_id)
+                     VALUES (?, ?, ?)",
+                    params![input.id, index as i64, turn_id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
         }
         for tool_call in &input.tool_calls {
             let arguments =
@@ -1388,11 +1427,13 @@ mod tests {
                     role: "user".into(),
                     content: "检查磁盘".into(),
                     created_at: Some(100),
+                    turn_id: Some("turn-1".into()),
                 },
                 crate::models::AgentHistoryMessageInput {
                     role: "assistant".into(),
                     content: "磁盘正常".into(),
                     created_at: Some(200),
+                    turn_id: Some("turn-1".into()),
                 },
             ],
             tool_calls: vec![AgentHistoryToolCall {
@@ -1414,6 +1455,7 @@ mod tests {
         let record = db.load_agent_history("history-1").unwrap().unwrap();
         assert_eq!(record.messages.len(), 2);
         assert_eq!(record.messages[1].content, "磁盘正常");
+        assert_eq!(record.messages[1].turn_id.as_deref(), Some("turn-1"));
         assert_eq!(record.tool_calls.len(), 1);
         assert_eq!(record.tool_calls[0].name, "get_system_info");
         assert_eq!(record.tool_calls[0].duration_ms, Some(12));

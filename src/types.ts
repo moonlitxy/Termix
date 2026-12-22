@@ -281,6 +281,7 @@ export interface AgentHistoryMessage {
   role: "user" | "assistant";
   content: string;
   createdAt: number;
+  turnId?: string;
 }
 
 export interface AgentHistoryToolCall {
@@ -309,6 +310,7 @@ export interface AgentHistorySaveInput {
     role: "user" | "assistant";
     content: string;
     createdAt?: number;
+    turnId?: string;
   }>;
   toolCalls: AgentHistoryToolCall[];
 }

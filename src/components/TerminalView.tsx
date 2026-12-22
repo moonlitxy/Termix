@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -771,70 +772,72 @@ export function TerminalView({ tab }: { tab: Tab }) {
           <Icon name="x" size={12} />
         </button>
       )}
-      {ctxMenu && (
-        <div
-          className="terminal-view__ctx-backdrop"
-          onClick={closeCtxMenu}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            closeCtxMenu();
-          }}
-        >
+      {ctxMenu &&
+        createPortal(
           <div
-            className="terminal-view__ctx-menu"
-            ref={ctxMenuRef}
-            style={{
-              left: ctxMenuPosition?.x ?? ctxMenu.x,
-              top: ctxMenuPosition?.y ?? ctxMenu.y,
+            className="terminal-view__ctx-backdrop"
+            onClick={closeCtxMenu}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              closeCtxMenu();
             }}
-            onClick={(e) => e.stopPropagation()}
           >
-            <button
-              type="button"
-              className="terminal-view__ctx-item"
-              disabled={!hasSelectionRef.current}
-              onClick={handleCopy}
+            <div
+              className="terminal-view__ctx-menu"
+              ref={ctxMenuRef}
+              style={{
+                left: ctxMenuPosition?.x ?? ctxMenu.x,
+                top: ctxMenuPosition?.y ?? ctxMenu.y,
+              }}
+              onClick={(e) => e.stopPropagation()}
             >
-              <span className="terminal-view__ctx-label">
-                {tr("common.copy")}
-              </span>
-              <span className="terminal-view__ctx-shortcut">
-                {shortcutDisplayLabel(copyShortcutKey())}
-              </span>
-            </button>
-            <button
-              type="button"
-              className="terminal-view__ctx-item"
-              onClick={handlePaste}
-            >
-              <span className="terminal-view__ctx-label">
-                {tr("common.paste")}
-              </span>
-              <span className="terminal-view__ctx-shortcut">
-                {shortcutDisplayLabel(pasteShortcutKey())}
-              </span>
-            </button>
-            <div className="terminal-view__ctx-sep" />
-            <button
-              type="button"
-              className="terminal-view__ctx-item"
-              onClick={handleFind}
-            >
-              <span className="terminal-view__ctx-label">查找</span>
-              <span className="terminal-view__ctx-shortcut">
-                {shortcutDisplayLabel(appShortcutKey("F"))}
-              </span>
-            </button>
-            <button
-              type="button"
-              className="terminal-view__ctx-item"
-              onClick={handleClear}
-            >
-              清屏
-            </button>
-          </div>
-        </div>
-      )}
+              <button
+                type="button"
+                className="terminal-view__ctx-item"
+                disabled={!hasSelectionRef.current}
+                onClick={handleCopy}
+              >
+                <span className="terminal-view__ctx-label">
+                  {tr("common.copy")}
+                </span>
+                <span className="terminal-view__ctx-shortcut">
+                  {shortcutDisplayLabel(copyShortcutKey())}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="terminal-view__ctx-item"
+                onClick={handlePaste}
+              >
+                <span className="terminal-view__ctx-label">
+                  {tr("common.paste")}
+                </span>
+                <span className="terminal-view__ctx-shortcut">
+                  {shortcutDisplayLabel(pasteShortcutKey())}
+                </span>
+              </button>
+              <div className="terminal-view__ctx-sep" />
+              <button
+                type="button"
+                className="terminal-view__ctx-item"
+                onClick={handleFind}
+              >
+                <span className="terminal-view__ctx-label">查找</span>
+                <span className="terminal-view__ctx-shortcut">
+                  {shortcutDisplayLabel(appShortcutKey("F"))}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="terminal-view__ctx-item"
+                onClick={handleClear}
+              >
+                清屏
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
       {tab.status === "error" && (
         <div className="terminal-view__error">
           <span className="terminal-view__error-icon">

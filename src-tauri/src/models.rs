@@ -245,6 +245,8 @@ pub struct AgentHistoryMessage {
     pub role: String,
     pub content: String,
     pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -295,6 +297,8 @@ pub struct AgentHistoryMessageInput {
     pub content: String,
     #[serde(default)]
     pub created_at: Option<i64>,
+    #[serde(default)]
+    pub turn_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

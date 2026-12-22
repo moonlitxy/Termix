@@ -75,6 +75,15 @@ describe("终端右键与粘贴回归", () => {
       /\.terminal-view__ctx-shortcut \{[^}]*flex-shrink: 0;[^}]*white-space: nowrap;/
     );
   });
+
+  it("右键菜单挂到 body 且遮罩覆盖视口，避免被终端容器裁剪", () => {
+    const css = source("src/styles/global.css");
+    expect(terminal).toContain("createPortal(");
+    expect(terminal).toContain("document.body");
+    expect(css).toMatch(
+      /\.terminal-view__ctx-backdrop \{[^}]*position: fixed;[^}]*inset: 0;/
+    );
+  });
 });
 
 describe("传输悬浮按钮与空目录回归", () => {

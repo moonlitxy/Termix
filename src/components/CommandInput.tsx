@@ -41,6 +41,7 @@ export function CommandInput() {
   const inputRef = useRef<HTMLInputElement>(null);
   const histSearchRef = useRef<HTMLInputElement>(null);
   const historyBtnRef = useRef<HTMLButtonElement>(null);
+  const snippetsBtnRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const snippetsPopoverRef = useRef<HTMLDivElement>(null);
 
@@ -211,7 +212,12 @@ export function CommandInput() {
   useEffect(() => {
     if (!histOpen) return;
     const handler = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        popoverRef.current &&
+        !popoverRef.current.contains(target) &&
+        !historyBtnRef.current?.contains(target)
+      ) {
         setHistOpen(false);
       }
     };
@@ -222,9 +228,11 @@ export function CommandInput() {
   useEffect(() => {
     if (!snippetsOpen) return;
     const handler = (e: MouseEvent) => {
+      const target = e.target as Node;
       if (
         snippetsPopoverRef.current &&
-        !snippetsPopoverRef.current.contains(e.target as Node)
+        !snippetsPopoverRef.current.contains(target) &&
+        !snippetsBtnRef.current?.contains(target)
       ) {
         setSnippetsOpen(false);
       }
@@ -309,6 +317,7 @@ export function CommandInput() {
         </button>
       )}
       <button
+        ref={snippetsBtnRef}
         className="ds-btn ds-btn--secondary command-input__snippet"
         type="button"
         title={t("sftp.quickCmd")}

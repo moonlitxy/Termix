@@ -193,6 +193,30 @@ async fn local_sshd_exec_and_sftp_when_configured() {
         .await
         .expect("sftp remove dir");
 
+    let nested_root = format!("{sandbox}/termix-sftp-tree-{}", uuid::Uuid::new_v4());
+    let nested_dir = format!("{nested_root}/nested");
+    let nested_file = format!("{nested_dir}/deep.txt");
+    sftp.mkdir(&connection_id, &nested_root)
+        .await
+        .expect("sftp mkdir nested root");
+    sftp.mkdir(&connection_id, &nested_dir)
+        .await
+        .expect("sftp mkdir nested dir");
+    sftp.create_file(&connection_id, &nested_file)
+        .await
+        .expect("sftp create nested file");
+    sftp.remove(&connection_id, &nested_root, true)
+        .await
+        .expect("sftp recursive remove dir");
+    let remaining = sftp
+        .list(&connection_id, &sandbox)
+        .await
+        .expect("sftp list after recursive remove");
+    assert!(
+        !remaining.iter().any(|item| item.path == nested_root),
+        "recursive delete must remove the whole directory tree"
+    );
+
     sftp.drop_session(&connection_id).await;
     manager
         .disconnect(&connection_id)

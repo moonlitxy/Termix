@@ -126,4 +126,42 @@ describe("agentHistory", () => {
       status: "ok",
     });
   });
+
+  it("preserves message turnId so history tool calls stay before their answers", () => {
+    const payload = buildAgentHistorySaveInput({
+      id: "history-turn",
+      connectionId: "conn",
+      harnessId: "opencode",
+      fallbackTitle: "未命名对话",
+      messages: [
+        { role: "user", content: "检查", turnId: "t1", pending: false },
+        { role: "assistant", content: "正常", turnId: "t1", pending: false },
+      ],
+      toolCalls: [],
+    });
+    expect(payload?.messages).toEqual([
+      { role: "user", content: "检查", turnId: "t1" },
+      { role: "assistant", content: "正常", turnId: "t1" },
+    ]);
+
+    const ui = historyRecordToUi({
+      id: "history-turn",
+      connectionId: "conn",
+      harnessId: "opencode",
+      title: "检查",
+      createdAt: 1,
+      updatedAt: 2,
+      messageCount: 1,
+      messages: [
+        {
+          role: "assistant",
+          content: "正常",
+          createdAt: 2,
+          turnId: "t1",
+        },
+      ],
+      toolCalls: [],
+    });
+    expect(ui.messages[0].turnId).toBe("t1");
+  });
 });

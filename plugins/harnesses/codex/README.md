@@ -91,8 +91,10 @@ multi-turn without exposing MCP tools.
 
 ## Current limitations
 
-- Verified against Codex `0.178.0-alpha.5` only; manifest pins
-  `>=0.178.0 <0.179.0` until newer versions are verified.
+- Verified against Codex `0.178.0-alpha.5`; the manifest disables the version
+  gate (`supportedVersionRange: "*"`) so newer CLI builds can be tried without
+  changing Termix code. Unverified versions may still fail at runtime if the
+  Codex app-server protocol changed.
 - Each turn starts a fresh Codex app-server process and sends bounded recent
   history; native cross-turn Codex thread reuse is not yet enabled.
 - Codex model/provider credentials remain in Codex's own store/configuration;
