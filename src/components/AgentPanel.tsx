@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Icon } from "./Icon";
 import { ipc, onAgentEvent } from "../lib/ipc";
 import { backendError, useT } from "../lib/i18n";
@@ -20,8 +28,8 @@ import {
   type AgentToolCallView,
 } from "../lib/agentEvents";
 import {
+  parseAgentInline,
   parseAgentMarkdown,
-  parseInlineCode,
 } from "../lib/agentMarkdown";
 import {
   buildAgentHistorySaveInput,
@@ -105,14 +113,79 @@ function summarizeArguments(args: Record<string, unknown>): string {
 }
 
 function renderInlineMarkdown(text: string) {
-  return parseInlineCode(text).map((segment, index) =>
-    segment.code ? (
-      <code className="agent-md__inline-code" key={index}>
-        {segment.text}
-      </code>
-    ) : (
-      <span key={index}>{segment.text}</span>
-    )
+  return parseAgentInline(text).map((token, index) => {
+    if (token.code) {
+      return (
+        <code className="agent-md__inline-code" key={index}>
+          {token.text}
+        </code>
+      );
+    }
+    let node: ReactNode = token.text;
+    if (token.strike) node = <del className="agent-md__strike">{node}</del>;
+    if (token.italic) node = <em>{node}</em>;
+    if (token.bold) node = <strong>{node}</strong>;
+    if (token.link && /^https?:\/\//i.test(token.link)) {
+      const href = token.link;
+      node = (
+        <button
+          type="button"
+          className="agent-md__link"
+          title={href}
+          onClick={() => {
+            void ipc.openExternal(href).catch(() => {});
+          }}
+        >
+          {node}
+        </button>
+      );
+    }
+    return <Fragment key={index}>{node}</Fragment>;
+  });
+}
+
+function AgentCodeBlock({
+  language,
+  code,
+}: {
+  language: string;
+  code: string;
+}) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1400);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+    } catch {
+      toast.error(t("common.copyFailed"));
+    }
+  };
+
+  return (
+    <div className="agent-md__codeblock">
+      <div className="agent-md__code-head">
+        <span className="agent-md__code-lang">{language || "text"}</span>
+        <button
+          type="button"
+          className="agent-md__copy"
+          onClick={() => void copyCode()}
+        >
+          <Icon name="check-circle" size={11} />
+          {copied ? t("common.copyDone") : t("common.copy")}
+        </button>
+      </div>
+      <pre className="agent-md__code">
+        <code>{code}</code>
+      </pre>
+    </div>
   );
 }
 
@@ -120,19 +193,88 @@ function renderAgentMarkdown(content: string) {
   return parseAgentMarkdown(content).map((block, index) => {
     if (block.type === "code") {
       return (
-        <pre className="agent-md__code" key={index}>
-          <code>{block.code}</code>
-        </pre>
+        <AgentCodeBlock
+          key={index}
+          language={block.language}
+          code={block.code}
+        />
       );
     }
     if (block.type === "list") {
       const ListTag = block.ordered ? "ol" : "ul";
       return (
         <ListTag className="agent-md__list" key={index}>
-          {block.items.map((item, itemIndex) => (
-            <li key={itemIndex}>{renderInlineMarkdown(item)}</li>
-          ))}
+          {block.items.map((item, itemIndex) => {
+            const task = item.match(/^\[([ xX])\]\s+(.*)$/);
+            if (task) {
+              const done = task[1].toLowerCase() === "x";
+              return (
+                <li
+                  key={itemIndex}
+                  className={"agent-md__task" + (done ? " is-done" : "")}
+                >
+                  <span className="agent-md__checkbox" aria-hidden="true">
+                    {done ? "✓" : ""}
+                  </span>
+                  <span>{renderInlineMarkdown(task[2])}</span>
+                </li>
+              );
+            }
+            return <li key={itemIndex}>{renderInlineMarkdown(item)}</li>;
+          })}
         </ListTag>
+      );
+    }
+    if (block.type === "heading") {
+      return (
+        <div
+          className={
+            "agent-md__heading agent-md__heading--" + Math.min(6, block.level)
+          }
+          role="heading"
+          aria-level={block.level}
+          key={index}
+        >
+          {renderInlineMarkdown(block.text)}
+        </div>
+      );
+    }
+    if (block.type === "quote") {
+      return (
+        <blockquote className="agent-md__quote" key={index}>
+          {renderInlineMarkdown(block.text)}
+        </blockquote>
+      );
+    }
+    if (block.type === "hr") {
+      return <hr className="agent-md__hr" key={index} />;
+    }
+    if (block.type === "table") {
+      return (
+        <div className="agent-md__table-wrap" key={index}>
+          <table className="agent-md__table">
+            <thead>
+              <tr>
+                {block.headers.map((header, col) => (
+                  <th key={col} style={{ textAlign: block.alignments[col] }}>
+                    {renderInlineMarkdown(header)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {block.rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  {block.headers.map((_, col) => (
+                    <td key={col} style={{ textAlign: block.alignments[col] }}>
+                      {renderInlineMarkdown(row[col] ?? "")}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       );
     }
     return (
@@ -141,6 +283,10 @@ function renderAgentMarkdown(content: string) {
       </p>
     );
   });
+}
+
+export function AgentMarkdown({ content }: { content: string }) {
+  return <div className="agent-md">{renderAgentMarkdown(content)}</div>;
 }
 
 function AgentToolCard({ tool }: { tool: AgentToolCallView }) {
@@ -356,6 +502,7 @@ function AgentPanelTab({
   const idleTimerRef = useRef<number | null>(null);
   const lastPromptRef = useRef<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const historyMenuRef = useRef<HTMLDetailsElement | null>(null);
   const activeHistoryIdRef = useRef<string | null>(null);
   const sessionGenerationRef = useRef(0);
@@ -372,6 +519,13 @@ function AgentPanelTab({
     () => buildAgentTimeline(messages, toolCalls),
     [messages, toolCalls]
   );
+
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(180, Math.max(86, el.scrollHeight))}px`;
+  }, [input, panelExposed]);
 
   const installedHarnesses = useMemo(
     () => harnesses.filter((item) => item.installed && item.enabled && item.compatible),
@@ -1871,26 +2025,26 @@ function AgentPanelTab({
                       (item.message.role === "user" ? "user" : "assistant")
                     }
                   >
-                    <div className="agent-msg__role">
-                      {item.message.role === "user"
-                        ? t("agent.roleUser")
-                        : t("agent.roleAssistant")}
-                      {item.message.serverLabel && (
-                        <span
-                          className="agent-msg__server"
-                          title={item.message.serverLabel}
-                        >
-                          {item.message.serverLabel}
-                        </span>
-                      )}
-                    </div>
+                    {item.message.role === "assistant" && (
+                      <div className="agent-msg__role">
+                        {t("agent.roleAssistant")}
+                        {item.message.serverLabel && (
+                          <span
+                            className="agent-msg__server"
+                            title={item.message.serverLabel}
+                          >
+                            {item.message.serverLabel}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <div className="agent-msg__content">
                       {item.message.pending && !item.message.content ? (
                         <span className="agent-thinking">
                           {t("agent.thinking")}
                         </span>
                       ) : item.message.role === "assistant" ? (
-                        renderAgentMarkdown(item.message.content)
+                        <AgentMarkdown content={item.message.content} />
                       ) : (
                         item.message.content
                       )}
@@ -2147,6 +2301,8 @@ function AgentPanelTab({
             )}
 
             <textarea
+              ref={composerRef}
+              rows={3}
               value={input}
               placeholder={t("agent.inputPh")}
               disabled={!selectedConnectionId || !canUseHarness || historyLocked}

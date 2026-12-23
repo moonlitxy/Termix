@@ -35,6 +35,10 @@ describe("GlobalTooltip 与 CommandInput 交互回归", () => {
     join(process.cwd(), "src/components/TitleBar.tsx"),
     "utf-8"
   );
+  const userAvatarSrc = readFileSync(
+    join(process.cwd(), "src/components/UserAvatarMenu.tsx"),
+    "utf-8"
+  );
   const statusbarSrc = readFileSync(
     join(process.cwd(), "src/components/StatusBar.tsx"),
     "utf-8"
@@ -245,32 +249,35 @@ describe("GlobalTooltip 与 CommandInput 交互回归", () => {
     expect(cssSrc).toContain("grid-template-rows: 18px auto;");
   });
 
-  it("头像下拉包含用户卡片、主题语言和退出入口，并合并帮助入口", () => {
-    expect(titlebarSrc).toContain("titlebar__avatar-card");
-    expect(titlebarSrc).toContain("avatar.switchAvatar");
-    expect(titlebarSrc).toContain("avatar.theme");
-    expect(titlebarSrc).toContain("avatar.quitApp");
-    expect(titlebarSrc).not.toContain("avatar.freeBadge");
-    expect(titlebarSrc).not.toContain("avatar.shortcutsHelp");
-    expect(titlebarSrc).not.toContain('openSettingsCategory("general")');
-    expect(titlebarSrc).toContain('setActivity("help")');
+  it("头像位于左侧图标轨底部，下拉包含用户卡片、主题语言和退出入口", () => {
+    expect(railSrc).toContain("<UserAvatarMenu />");
+    expect(titlebarSrc).not.toContain("user-avatar");
+    expect(titlebarSrc).not.toContain("avatarOpen");
+    expect(userAvatarSrc).toContain("user-avatar__card");
+    expect(userAvatarSrc).toContain("avatar.switchAvatar");
+    expect(userAvatarSrc).toContain("avatar.theme");
+    expect(userAvatarSrc).toContain("avatar.quitApp");
+    expect(userAvatarSrc).not.toContain("avatar.freeBadge");
+    expect(userAvatarSrc).not.toContain("avatar.shortcutsHelp");
+    expect(userAvatarSrc).not.toContain('openSettingsCategory("general")');
+    expect(userAvatarSrc).toContain('setActivity("help")');
   });
 
   it("头像卡片可直接打开选择器且移除重复更换头像栏目", () => {
-    expect(titlebarSrc).toContain('className="titlebar__avatar-badge"');
-    expect(titlebarSrc).toContain("const toggleAvatarPicker");
-    expect(titlebarSrc).toContain("onClick={toggleAvatarPicker}");
-    expect(titlebarSrc).toContain('type="file"');
-    expect(titlebarSrc).toContain("readAvatarFile");
-    expect(titlebarSrc).toContain('setPickAvatarOpen(false)');
-    expect(titlebarSrc).toContain("titlebar__avatar-pick--default");
-    expect(titlebarSrc).toContain("DEFAULT_AVATAR_ID");
-    expect(titlebarSrc).not.toContain("titlebar__avatar-toggle");
+    expect(userAvatarSrc).toContain('className="user-avatar__badge"');
+    expect(userAvatarSrc).toContain("const toggleAvatarPicker");
+    expect(userAvatarSrc).toContain("onClick={toggleAvatarPicker}");
+    expect(userAvatarSrc).toContain('type="file"');
+    expect(userAvatarSrc).toContain("readAvatarFile");
+    expect(userAvatarSrc).toContain('setPickAvatarOpen(false)');
+    expect(userAvatarSrc).toContain("user-avatar__pick--default");
+    expect(userAvatarSrc).toContain("DEFAULT_AVATAR_ID");
+    expect(userAvatarSrc).not.toContain("titlebar__avatar-toggle");
     expect(cssSrc).not.toContain(".titlebar__avatar-toggle");
   });
 
   it("关闭头像弹窗后再次打开不保留头像列表", () => {
-    expect(titlebarSrc).toMatch(
+    expect(userAvatarSrc).toMatch(
       /if \(!avatarOpen\) \{[\s\S]{0,120}setPickAvatarOpen\(false\);/
     );
   });

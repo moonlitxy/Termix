@@ -149,7 +149,9 @@ export default function App() {
   const agentRightRatio = useApp((s) => s.agentRightRatio);
   const setAgentRatio = useApp((s) => s.setAgentRatio);
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [inspectorTab, setInspectorTab] = useState<"host" | "agent">("host");
+  const [inspectorMode, setInspectorMode] = useState<"host" | "agent">(
+    () => (useApp.getState().agentPanelOpen ? "agent" : "host")
+  );
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
   const [quickTheme, setQuickTheme] = useState<"light" | "dark">(
     () => loadSettings().theme
@@ -398,20 +400,23 @@ export default function App() {
     };
   }, []);
 
-  // AgentPanel 自身关闭时（右上角 ×）回到主机页签。
+  // AgentPanel 自身关闭时收起右侧面板；再次查看主机信息由状态栏“主机”入口打开。
   useEffect(() => {
-    if (!agentPanelOpen && inspectorTab === "agent") setInspectorTab("host");
-  }, [agentPanelOpen, inspectorTab]);
+    if (inspectorMode === "agent" && !agentPanelOpen) {
+      setInspectorOpen(false);
+    }
+  }, [agentPanelOpen, inspectorMode]);
 
-  // 设置 / 帮助为整页视图，右侧检查器不再展示 Agent，切回主机页签。
+  // 设置 / 帮助为整页视图，右侧检查器不再展示 Agent，切回主机详情。
   useEffect(() => {
     if (
       (activity === "settings" || activity === "help") &&
-      inspectorTab === "agent"
+      inspectorMode === "agent"
     ) {
-      setInspectorTab("host");
+      setInspectorMode("host");
+      useApp.getState().setAgentPanelOpen(false);
     }
-  }, [activity, inspectorTab]);
+  }, [activity, inspectorMode]);
 
   useEffect(() => {
     if (!quickSettingsOpen) return;
@@ -969,7 +974,7 @@ export default function App() {
 
   const agentVisible =
     inspectorOpen &&
-    inspectorTab === "agent" &&
+    inspectorMode === "agent" &&
     activity !== "settings" && activity !== "help";
   const agentResizer = (
     <div
@@ -1003,23 +1008,136 @@ export default function App() {
     "--agent-ratio": String(visibleAgentRatio),
   } as CSSProperties;
 
+  const handleToggleAgent = () => {
+    if (activity === "settings" || activity === "help") {
+      useApp.getState().setActivity("terminal");
+    }
+    if (inspectorOpen && inspectorMode === "agent") {
+      setInspectorOpen(false);
+      useApp.getState().setAgentPanelOpen(false);
+      return;
+    }
+    setInspectorOpen(true);
+    setInspectorMode("agent");
+    useApp.getState().setAgentPanelOpen(true);
+  };
+
+  const toggleHostInspector = () => {
+    if (inspectorOpen && inspectorMode === "host") {
+      setInspectorOpen(false);
+      return;
+    }
+    setInspectorMode("host");
+    useApp.getState().setAgentPanelOpen(false);
+    setInspectorOpen(true);
+  };
+
+  const quickSettings = quickSettingsOpen ? (
+    <>
+      <div
+        className="quick-settings__backdrop"
+        onClick={() => setQuickSettingsOpen(false)}
+      />
+      <div
+        className="quick-settings"
+        role="dialog"
+        aria-label={t("quick.title")}
+      >
+        <div className="quick-settings__head">
+          <strong>{t("quick.title")}</strong>
+          <button
+            className="ds-btn ds-btn--tertiary ds-btn--icon"
+            type="button"
+            aria-label={t("common.close")}
+            onClick={() => setQuickSettingsOpen(false)}
+          >
+            <Icon name="x" size={13} />
+          </button>
+        </div>
+        <div className="quick-settings__row">
+          <small>{t("quick.appearance")}</small>
+          <div className="quick-settings__seg">
+            {(["light", "dark"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={quickTheme === m ? "is-active" : ""}
+                onClick={() => {
+                  saveSettings({ ...loadSettings(), theme: m });
+                  setQuickTheme(m);
+                }}
+              >
+                <Icon name={m === "light" ? "sun" : "moon"} size={12} />
+                {m === "light" ? t("st.theme.light") : t("st.theme.dark")}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="quick-settings__row">
+          <small>{t("quick.fontSize")}</small>
+          <div className="quick-settings__seg">
+            {(
+              [
+                ["quick.small", 12],
+                ["quick.medium", 13],
+                ["quick.large", 14],
+              ] as const
+            ).map(([key, size]) => (
+              <button
+                key={size}
+                type="button"
+                className={quickFont === size ? "is-active" : ""}
+                onClick={() => {
+                  saveSettings({ ...loadSettings(), fontSize: size });
+                  setQuickFont(size);
+                }}
+              >
+                {t(key)}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="quick-settings__row">
+          <small>{t("quick.refresh")}</small>
+          <div className="quick-settings__seg">
+            {[1000, 2000, 5000].map((ms) => (
+              <button
+                key={ms}
+                type="button"
+                className={quickRefresh === ms ? "is-active" : ""}
+                onClick={() => {
+                  saveSettings({ ...loadSettings(), monitorInterval: ms });
+                  setQuickRefresh(ms);
+                }}
+              >
+                {t("quick.seconds", { n: ms / 1000 })}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="quick-settings__foot">
+          <button
+            className="link-btn"
+            type="button"
+            onClick={() => {
+              setQuickSettingsOpen(false);
+              useApp.getState().setActivity("settings");
+            }}
+          >
+            {t("quick.more")}
+          </button>
+        </div>
+      </div>
+    </>
+  ) : null;
+
   return (
     <div className={windowMaximized ? "app is-maximized" : "app"}>
       <div className="app__body">
         <div className="app__main-row">
           <ActivityRail
-            inspectorOpen={inspectorOpen}
-            inspectorTab={inspectorTab}
-            onOpenAgent={() => {
-              if (inspectorOpen && inspectorTab === "agent") {
-                setInspectorTab("host");
-                useApp.getState().setAgentPanelOpen(false);
-              } else {
-                setInspectorOpen(true);
-                setInspectorTab("agent");
-                useApp.getState().setAgentPanelOpen(true);
-              }
-            }}
+            agentActive={agentVisible}
+            onToggleAgent={handleToggleAgent}
             onOpenQuickSettings={() => setQuickSettingsOpen((v) => !v)}
           />
           <div
@@ -1031,10 +1149,6 @@ export default function App() {
             <SessionSidebar />
           </div>
           <div className="workspace-shell">
-            <TitleBar
-              inspectorOpen={inspectorOpen}
-              onToggleInspector={() => setInspectorOpen((v) => !v)}
-            />
             <div
               ref={agentLayoutRef}
               className={
@@ -1045,7 +1159,18 @@ export default function App() {
               }
               style={agentLayoutStyle}
             >
-              <div className="workspace">{renderMain()}</div>
+              <div className="workspace-main-column">
+                <TitleBar />
+                <div className="workspace">
+                  {renderMain()}
+                  {quickSettings}
+                </div>
+                <StatusBar
+                  hostOpen={inspectorOpen && inspectorMode === "host"}
+                  onToggleHostInspector={toggleHostInspector}
+                />
+                <TransferWindow />
+              </div>
               {inspectorOpen && agentResizer}
               <div
                 className={
@@ -1053,116 +1178,14 @@ export default function App() {
                 }
               >
                 <RightInspector
-                  tab={inspectorTab}
-                  onTab={(next) => setInspectorTab(next)}
                   onCollapse={() => setInspectorOpen(false)}
                 />
                 <AgentPanel visible={agentVisible} />
               </div>
             </div>
-            <StatusBar />
-            <TransferWindow />
           </div>
         </div>
       </div>
-      {quickSettingsOpen && (
-        <>
-          <div
-            className="quick-settings__backdrop"
-            onClick={() => setQuickSettingsOpen(false)}
-          />
-          <div
-            className="quick-settings"
-            role="dialog"
-            aria-label={t("quick.title")}
-          >
-            <div className="quick-settings__head">
-              <strong>{t("quick.title")}</strong>
-              <button
-                className="ds-btn ds-btn--tertiary ds-btn--icon"
-                type="button"
-                aria-label={t("common.close")}
-                onClick={() => setQuickSettingsOpen(false)}
-              >
-                <Icon name="x" size={13} />
-              </button>
-            </div>
-            <div className="quick-settings__row">
-              <small>{t("quick.appearance")}</small>
-              <div className="quick-settings__seg">
-                {(["light", "dark"] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={quickTheme === m ? "is-active" : ""}
-                    onClick={() => {
-                      saveSettings({ ...loadSettings(), theme: m });
-                      setQuickTheme(m);
-                    }}
-                  >
-                    <Icon name={m === "light" ? "sun" : "moon"} size={12} />
-                    {m === "light" ? t("st.theme.light") : t("st.theme.dark")}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="quick-settings__row">
-              <small>{t("quick.fontSize")}</small>
-              <div className="quick-settings__seg">
-                {(
-                  [
-                    ["quick.small", 12],
-                    ["quick.medium", 13],
-                    ["quick.large", 14],
-                  ] as const
-                ).map(([key, size]) => (
-                  <button
-                    key={size}
-                    type="button"
-                    className={quickFont === size ? "is-active" : ""}
-                    onClick={() => {
-                      saveSettings({ ...loadSettings(), fontSize: size });
-                      setQuickFont(size);
-                    }}
-                  >
-                    {t(key)}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="quick-settings__row">
-              <small>{t("quick.refresh")}</small>
-              <div className="quick-settings__seg">
-                {[1000, 2000, 5000].map((ms) => (
-                  <button
-                    key={ms}
-                    type="button"
-                    className={quickRefresh === ms ? "is-active" : ""}
-                    onClick={() => {
-                      saveSettings({ ...loadSettings(), monitorInterval: ms });
-                      setQuickRefresh(ms);
-                    }}
-                  >
-                    {t("quick.seconds", { n: ms / 1000 })}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="quick-settings__foot">
-              <button
-                className="link-btn"
-                type="button"
-                onClick={() => {
-                  setQuickSettingsOpen(false);
-                  useApp.getState().setActivity("settings");
-                }}
-              >
-                {t("quick.more")}
-              </button>
-            </div>
-          </div>
-        </>
-      )}
       <CommandPalette />
       <NewConnectionDialog />
       <UpdateDialog />

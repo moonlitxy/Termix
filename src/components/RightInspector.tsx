@@ -1,11 +1,9 @@
-import { useState } from "react";
 import { Icon } from "./Icon";
 import { useApp, nextTabId } from "../store/app";
 import { useMonitor, selectMonitorConnection } from "../store/monitor";
 import { useT, getLang } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
 import { formatBytes } from "../lib/formatBytes";
-import { toast } from "../store/feedback";
 import type { Session } from "../types";
 
 function formatRecentTime(ts: number | undefined): string {
@@ -20,12 +18,8 @@ function formatRecentTime(ts: number | undefined): string {
 }
 
 export function RightInspector({
-  tab,
-  onTab,
   onCollapse,
 }: {
-  tab: "host" | "agent";
-  onTab: (tab: "host" | "agent") => void;
   onCollapse: () => void;
 }) {
   const t = useT();
@@ -34,19 +28,15 @@ export function RightInspector({
   const tabs = useApp((s) => s.tabs);
   const activeTabId = useApp((s) => s.activeTabId);
   const sftpContext = useApp((s) => s.sftpContext);
-  const transfers = useApp((s) => s.transfers);
   const openNewConnection = useApp((s) => s.openNewConnection);
   const requestReconnect = useApp((s) => s.requestReconnect);
   const updateTab = useApp((s) => s.updateTab);
   const addTab = useApp((s) => s.addTab);
   const setActivity = useApp((s) => s.setActivity);
-  const setAgentPanelOpen = useApp((s) => s.setAgentPanelOpen);
   const metrics = useMonitor((s) => s.metrics);
   const netSpeed = useMonitor((s) => s.netSpeed);
   const sysInfo = useMonitor((s) => s.sysInfo);
   const connectionId = selectMonitorConnection(sftpContext, tabs, activeTabId);
-  const [report, setReport] = useState<string | null>(null);
-  const [generating, setGenerating] = useState(false);
 
   const visibleTabs = tabs.filter((item) => !item.hidden);
   const activeTab =
@@ -68,14 +58,6 @@ export function RightInspector({
         : activeTab
           ? t("inspector.disconnected")
           : t("inspector.offline");
-  const connectedTabs = visibleTabs.filter((item) => item.status === "connected");
-  const connectedHosts = new Set(connectedTabs.map((item) => item.sessionId)).size;
-  const activeTransfers = transfers.filter(
-    (task) =>
-      task.status === "running" ||
-      task.status === "paused" ||
-      task.status === "interrupted"
-  );
   const recentSessions = sessions
     .slice()
     .sort((a, b) => (b.lastConnectedAt ?? 0) - (a.lastConnectedAt ?? 0))
@@ -87,16 +69,6 @@ export function RightInspector({
       : null;
   const cpuPct = metrics ? Math.round(metrics.cpu) : null;
   const diskPct = metrics ? Math.round(metrics.diskUsedPct) : null;
-  const highUsage =
-    !!metrics &&
-    (metrics.cpu >= 80 ||
-      metrics.diskUsedPct >= 85 ||
-      (metrics.memTotal > 0 && metrics.memUsed / metrics.memTotal >= 0.85));
-  const summaryVars = {
-    hosts: connectedHosts,
-    tabs: connectedTabs.length,
-    transfers: activeTransfers.length,
-  };
 
   const openSession = (item: Session) => {
     useApp.setState({ activity: "terminal" });
@@ -132,19 +104,6 @@ export function RightInspector({
     requestReconnect(activeTab.id);
   };
 
-  const generateReport = () => {
-    if (generating) return;
-    setGenerating(true);
-    window.setTimeout(() => {
-      setGenerating(false);
-      const text =
-        t("inspector.summaryReady", summaryVars) +
-        (highUsage ? " " + t("inspector.highUsage") : "");
-      setReport(text);
-      toast.success(t("inspector.summaryReady", summaryVars));
-    }, 700);
-  };
-
   const resRow = (
     label: string,
     pct: number | null,
@@ -165,34 +124,6 @@ export function RightInspector({
   return (
     <aside className="right-inspector" aria-label={t("inspector.host")}>
       <div className="insp-headrow">
-        <div className="insp-tabs" role="tablist" aria-label={t("inspector.host")}>
-          <button
-            className={tab === "host" ? "is-active" : ""}
-            type="button"
-            role="tab"
-            aria-selected={tab === "host"}
-            onClick={() => {
-              onTab("host");
-              setAgentPanelOpen(false);
-            }}
-          >
-            <Icon name="terminal" size={13} />
-            {t("inspector.host")}
-          </button>
-          <button
-            className={tab === "agent" ? "is-active" : ""}
-            type="button"
-            role="tab"
-            aria-selected={tab === "agent"}
-            onClick={() => {
-              onTab("agent");
-              setAgentPanelOpen(true);
-            }}
-          >
-            <Icon name="sparkles" size={13} />
-            {t("inspector.agent")}
-          </button>
-        </div>
         <button
           className="ds-btn ds-btn--tertiary ds-btn--icon insp-collapse"
           type="button"
@@ -200,12 +131,14 @@ export function RightInspector({
           aria-label={t("titlebar.inspectorHide")}
           onClick={onCollapse}
         >
-          <Icon name="chevron-right" size={14} />
+          <Icon name="chevron-left" size={14} />
         </button>
+        <span className="insp-title">
+          {t("inspector.host")}
+        </span>
       </div>
 
-      {tab === "host" && (
-        <div className="insp-host">
+      <div className="insp-host">
           {session && activeTab ? (
             <>
               <div className="insp-cover" />
@@ -323,28 +256,6 @@ export function RightInspector({
                   ))
                 )}
               </div>
-              <div className="insp-summary">
-                <span className="insp-summary__ico">
-                  <Icon name="sparkles" size={12} />
-                </span>
-                <h4>{t("inspector.summaryTitle")}</h4>
-                <p>{report ?? t("inspector.summaryDefault", summaryVars)}</p>
-                <div className="insp-summary__actions">
-                  <button
-                    className="ds-btn ds-btn--brand ds-btn--sm"
-                    type="button"
-                    disabled={generating}
-                    onClick={generateReport}
-                  >
-                    <Icon name="sparkles" size={12} />
-                    {generating
-                      ? t("inspector.generating")
-                      : report
-                        ? t("inspector.regenerate")
-                        : t("inspector.generate")}
-                  </button>
-                </div>
-              </div>
             </>
           ) : (
             <div className="insp-empty is-center">
@@ -363,8 +274,7 @@ export function RightInspector({
               </button>
             </div>
           )}
-        </div>
-      )}
+      </div>
     </aside>
   );
 }

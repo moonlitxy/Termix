@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Icon } from "./Icon";
+import { UserAvatarMenu } from "./UserAvatarMenu";
 import { WindowControls } from "./WindowControls";
 import { useApp } from "../store/app";
 import { useT } from "../lib/i18n";
@@ -22,16 +23,14 @@ const ITEMS: RailItem[] = [
 ];
 
 interface ActivityRailProps {
-  inspectorOpen?: boolean;
-  inspectorTab?: "host" | "agent";
-  onOpenAgent?: () => void;
+  agentActive?: boolean;
+  onToggleAgent?: () => void;
   onOpenQuickSettings?: () => void;
 }
 
 export function ActivityRail({
-  inspectorOpen,
-  inspectorTab,
-  onOpenAgent,
+  agentActive,
+  onToggleAgent,
   onOpenQuickSettings,
 }: ActivityRailProps = {}) {
   const t = useT();
@@ -41,31 +40,11 @@ export function ActivityRail({
   const agentPanelOpen = useApp((s) => s.agentPanelOpen);
   const agentRunning = useApp((s) => s.agentRunning);
   const toggleAgentPanel = useApp((s) => s.toggleAgentPanel);
-  const agentActive =
-    inspectorOpen !== undefined && inspectorTab !== undefined
-      ? inspectorOpen && inspectorTab === "agent"
-      : agentPanelOpen;
+  const isAgentActive = agentActive ?? agentPanelOpen;
 
   return (
     <div className="activity-rail">
       {!isWindows && <WindowControls />}
-      <div className="activity-rail__logo" aria-hidden="true">
-        <svg
-          viewBox="0 0 24 24"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <rect x="4" y="4" width="6.6" height="6.6" rx="2" />
-          <rect x="13.4" y="4" width="6.6" height="6.6" rx="2" />
-          <rect x="4" y="13.4" width="6.6" height="6.6" rx="2" />
-          <rect x="13.4" y="13.4" width="6.6" height="6.6" rx="2" />
-        </svg>
-      </div>
       {ITEMS.map((item) => {
         return (
           <button
@@ -83,20 +62,19 @@ export function ActivityRail({
           </button>
         );
       })}
-      <div className="activity-rail__spacer" />
       <button
         type="button"
         className={
           "activity-rail__btn" +
-          (agentActive ? " is-active" : "") +
+          (isAgentActive ? " is-active" : "") +
           (agentRunning ? " is-running" : "")
         }
         title={t("rail.agent")}
         aria-label={t("rail.agent")}
-        aria-pressed={agentActive}
+        aria-pressed={isAgentActive}
         onClick={() => {
-          if (onOpenAgent) {
-            onOpenAgent();
+          if (onToggleAgent) {
+            onToggleAgent();
             return;
           }
           if (activity === "settings" || activity === "help") {
@@ -112,6 +90,7 @@ export function ActivityRail({
           <span className="activity-rail__agent-dot" aria-hidden="true" />
         )}
       </button>
+      <div className="activity-rail__spacer" />
       <button
         type="button"
         className={
@@ -137,6 +116,7 @@ export function ActivityRail({
       >
         <Icon name="help" size={18} />
       </button>
+      <UserAvatarMenu />
     </div>
   );
 }

@@ -99,6 +99,18 @@ describe("传输悬浮按钮与空目录回归", () => {
     expect(transfer).toContain('tr("transfer.resetPill")');
   });
 
+  it("传输队列悬浮窗按原型展示任务摘要、进度与底部操作", () => {
+    expect(transfer).toContain('className="tf-sub"');
+    expect(transfer).toContain('className="tf-row__stats"');
+    expect(transfer).toContain('tr("transfer.clearDone")');
+    expect(transfer).toContain('tr("transfer.openFolder")');
+    expect(transfer).not.toContain("tf-path__");
+    expect(transfer).not.toContain("clearQueue");
+    expect(source("src/components/SessionSidebar.tsx")).toContain(
+      't("sidebar.transferCount"'
+    );
+  });
+
   it("空目录只显示暂无文件并隐藏上传提示", () => {
     expect(i18n).toContain('"sftp.emptyDir": "暂无文件"');
     expect(sftp).not.toContain("pickFunLocalized");
@@ -114,13 +126,80 @@ describe("标题栏与窗口边缘菜单回归", () => {
   it("标题栏禁止文本选择，头像菜单输入框仍可选择", () => {
     expect(css).toMatch(/\.titlebar \{[\s\S]*user-select: none;/);
     expect(css).toMatch(
-      /\.titlebar__avatar-name-input \{[\s\S]*user-select: text;/
+      /\.user-avatar__name-input \{[\s\S]*user-select: text;/
     );
   });
 
   it("新建菜单向左侧展开，避免贴右边缘时被裁切", () => {
     expect(css).toMatch(
       /\.ctx-menu\.sftp-new-menu \{[\s\S]*right: 0;[\s\S]*left: auto;/
+    );
+  });
+
+  it("标题栏与状态栏只占主工作区宽度，为右侧检查器让出整列", () => {
+    const app = source("src/App.tsx");
+    const daylight = source("src/styles/daylight.css");
+    expect(app).toContain('className="workspace-main-column"');
+    expect(app.indexOf("<TitleBar")).toBeGreaterThan(
+      app.indexOf('className="workspace-main-column"')
+    );
+    expect(app.indexOf("<StatusBar")).toBeGreaterThan(
+      app.indexOf('className="workspace-main-column"')
+    );
+    expect(daylight).toContain(".workspace-main-column > .titlebar");
+    expect(daylight).toMatch(
+      /\.workspace-main-column \{[\s\S]*flex-direction: column;/
+    );
+    expect(daylight).toMatch(
+      /\.titlebar__center \{[\s\S]*margin-right: 72px;/
+    );
+    expect(daylight).not.toContain(".inspector-reopen");
+    expect(source("src/components/TitleBar.tsx")).not.toContain(
+      "titlebar__panel-toggle"
+    );
+    expect(daylight).not.toContain(".titlebar__panel-toggle");
+  });
+
+  it("图标轨顶部不再展示软件 Logo", () => {
+    const rail = source("src/components/ActivityRail.tsx");
+    const daylight = source("src/styles/daylight.css");
+    expect(rail).not.toContain("activity-rail__logo");
+    expect(rail).not.toContain("128x128@2x");
+    expect(daylight).not.toContain(".activity-rail__logo");
+  });
+
+  it("工作台实时入口可点击并跳转监控页", () => {
+    const overview = source("src/components/OverviewView.tsx");
+    expect(overview).toContain('className="chip"');
+    expect(overview).not.toContain('className="chip is-static"');
+    expect(overview).toContain('onClick={() => setActivity("monitor")}');
+  });
+
+  it("浅色模式 Agent 模式选中态使用高对比文字", () => {
+    const css = source("src/styles/global.css");
+    expect(css).toMatch(
+      /\.agent-mode-switch__btn\.is-active \{[\s\S]*color: var\(--text-onbrand\);/
+    );
+  });
+
+  it("Agent 用户消息隐藏角色标签且输入框支持自适应高度", () => {
+    const panel = source("src/components/AgentPanel.tsx");
+    expect(panel).toContain('item.message.role === "assistant" && (');
+    expect(panel).not.toContain('? t("agent.roleUser")');
+    expect(panel).toContain("composerRef");
+    expect(panel).toContain("Math.min(180, Math.max(86, el.scrollHeight))");
+    expect(source("src/styles/global.css")).toMatch(
+      /\.agent-composer textarea \{[\s\S]*min-height: 86px;/
+    );
+  });
+
+  it("Harness 插件操作按钮按内容宽度横向排列", () => {
+    const css = source("src/styles/global.css");
+    expect(css).toMatch(
+      /\.st-harness-install \{[\s\S]*flex-direction: row;[\s\S]*flex-wrap: wrap;/
+    );
+    expect(css).toMatch(
+      /\.st-harness-install \.ds-btn \{[\s\S]*width: auto;/
     );
   });
 });
@@ -155,19 +234,24 @@ describe("会话侧栏右键与退出确认回归", () => {
 });
 
 describe("设置入口回归", () => {
-  const titlebar = source("src/components/TitleBar.tsx");
+  const userAvatar = source("src/components/UserAvatarMenu.tsx");
 
   it("设置入口收进头像菜单，不再占用标题栏独立按钮", () => {
-    const avatarMenu = titlebar.indexOf(
-      'className="ctx-menu titlebar__avatar-menu"'
+    const avatarMenu = userAvatar.indexOf(
+      'className="ctx-menu user-avatar-menu"'
     );
-    const settingsEntry = titlebar.indexOf('setActivity("settings")');
+    const settingsEntry = userAvatar.indexOf('setActivity("settings")');
     expect(avatarMenu).toBeGreaterThan(-1);
     expect(settingsEntry).toBeGreaterThan(avatarMenu);
-    expect(titlebar).not.toContain(
+    expect(userAvatar).toContain(
+      'className="ctx-menu__item"'
+    );
+    expect(source("src/components/TitleBar.tsx")).not.toContain(
       '(activity === "settings" ? " is-active" : "")'
     );
-    expect(titlebar).not.toContain('<Icon name="settings" size={16} />');
+    expect(source("src/components/TitleBar.tsx")).not.toContain(
+      '<Icon name="settings" size={16} />'
+    );
   });
 });
 

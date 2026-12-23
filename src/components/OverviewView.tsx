@@ -77,10 +77,17 @@ export function OverviewView() {
     <div className="overview-view">
       <div className="sec-head">
         <h2>{t("overview.title")}</h2>
-        <span className="chip is-static">
+        <button
+          type="button"
+          className="chip"
+          title={t("rail.monitor")}
+          aria-label={t("rail.monitor")}
+          onClick={() => setActivity("monitor")}
+        >
           <Icon name="clock" size={12} />
           {t("overview.live")}
-        </span>
+          <Icon name="chevron-right" size={12} />
+        </button>
       </div>
 
       <div className="ov-stats">

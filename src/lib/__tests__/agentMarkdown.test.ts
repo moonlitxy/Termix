@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parseAgentMarkdown, parseInlineCode } from "../agentMarkdown";
+import {
+  parseAgentInline,
+  parseAgentMarkdown,
+  parseInlineCode,
+} from "../agentMarkdown";
 
 describe("agentMarkdown", () => {
   it("将段落、列表与围栏代码块解析为结构化块", () => {
@@ -34,6 +38,43 @@ describe("agentMarkdown", () => {
     const blocks = parseAgentMarkdown("<script>alert(1)</script>");
     expect(blocks).toEqual([
       { type: "paragraph", text: "<script>alert(1)</script>" },
+    ]);
+  });
+
+  it("解析标题、引用、表格、分割线与波浪线代码块", () => {
+    const blocks = parseAgentMarkdown(
+      "## 巡检结果\n\n> 注意：磁盘使用率偏高\n\n| 主机 | 状态 |\n| :--- | ---: |\n| prod-01 | 正常 |\n| prod-02 | 告警 |\n\n---\n\n~~~bash\necho ok\n~~~"
+    );
+    expect(blocks).toEqual([
+      { type: "heading", level: 2, text: "巡检结果" },
+      { type: "quote", text: "注意：磁盘使用率偏高" },
+      {
+        type: "table",
+        headers: ["主机", "状态"],
+        alignments: ["left", "right"],
+        rows: [
+          ["prod-01", "正常"],
+          ["prod-02", "告警"],
+        ],
+      },
+      { type: "hr" },
+      { type: "code", language: "bash", code: "echo ok" },
+    ]);
+  });
+
+  it("解析行内加粗、斜体、删除线、链接与代码组合", () => {
+    expect(
+      parseAgentInline("**完成** *检查* ~~旧值~~ [文档](https://example.com) `uptime`")
+    ).toEqual([
+      { text: "完成", bold: true },
+      { text: " " },
+      { text: "检查", italic: true },
+      { text: " " },
+      { text: "旧值", strike: true },
+      { text: " " },
+      { text: "文档", link: "https://example.com" },
+      { text: " " },
+      { text: "uptime", code: true },
     ]);
   });
 });

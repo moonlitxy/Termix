@@ -3,6 +3,7 @@ import { Icon } from "./Icon";
 import { useApp } from "../store/app";
 import { ipc } from "../lib/ipc";
 import { formatBytes } from "../lib/formatBytes";
+import { formatTransferSize } from "./transferFormat";
 import { confirmDialog, toast } from "../store/feedback";
 import { useT } from "../lib/i18n";
 import { loadSettings, saveSettings } from "../lib/settings";
@@ -11,8 +12,8 @@ import {
   type TransferMenuState,
 } from "./TransferContextMenu";
 import {
-  formatEta,
   isTransferActive,
+  isTransferTerminal,
   transferEtaSeconds,
   transferLocation,
   transferPercent,
@@ -35,12 +36,13 @@ interface FloatLayout {
 type DragMode = "move" | "resize";
 
 const LAYOUT_KEY = "termix.transferWindowLayout";
-const DEFAULT_WIDTH = 430;
-const DEFAULT_HEIGHT = 300;
-const MIN_WIDTH = 360;
-const MIN_HEIGHT = 250;
+const DEFAULT_WIDTH = 376;
+const DEFAULT_HEIGHT = 232;
+const MIN_WIDTH = 340;
+const MIN_HEIGHT = 160;
 const EDGE = 12;
-const GAP = 28;
+const DEFAULT_RIGHT = 16;
+const DEFAULT_BOTTOM = 34;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max));
@@ -74,13 +76,19 @@ function saveLayout(layout: FloatLayout) {
   }
 }
 
-function statusText(task: TransferTask, tr: (key: string) => string): string {
-  const pct = Math.floor(transferPercent(task));
+function stateLabel(
+  task: TransferTask,
+  tr: (key: string, vars?: Record<string, string | number>) => string
+): string {
+  const pct = Math.round(transferPercent(task));
   switch (task.status) {
     case "running":
-      return task.speed > 0
-        ? `${pct}% · ${formatBytes(task.speed)}/s`
-        : `${pct}%`;
+      return tr(
+        task.direction === "upload"
+          ? "transfer.uploading"
+          : "transfer.downloading",
+        { pct }
+      );
     case "paused":
       return tr("panel.task.paused");
     case "interrupted":
@@ -148,6 +156,7 @@ export function TransferWindow() {
   const lastRetryRef = useRef(0);
 
   const activeCount = transfers.filter(isTransferActive).length;
+  const finishedCount = transfers.filter(isTransferTerminal).length;
   const downloadDir = appPaths?.downloadDir || localPath;
   const hasPillPosition = pillPosition !== null;
 
@@ -229,12 +238,12 @@ export function TransferWindow() {
       parent.clientHeight - EDGE * 2
     );
     const x = clamp(
-      saved?.x ?? parent.clientWidth - width - GAP,
+      saved?.x ?? parent.clientWidth - width - DEFAULT_RIGHT,
       EDGE,
       parent.clientWidth - width - EDGE
     );
     const y = clamp(
-      saved?.y ?? 96,
+      saved?.y ?? parent.clientHeight - height - DEFAULT_BOTTOM,
       EDGE,
       parent.clientHeight - height - EDGE
     );
@@ -502,25 +511,25 @@ export function TransferWindow() {
     }
   };
 
-  const clearQueue = async () => {
-    if (transfers.length === 0 || clearing) return;
-    if (activeCount > 0) {
-      const confirmed = await confirmDialog({
-        title: tr("transfer.clearTitle"),
-        message: tr("transfer.clearConfirm", { n: activeCount }),
-        confirmText: tr("transfer.clear"),
-        danger: true,
-      });
-      if (!confirmed) return;
-    }
+  const clearFinished = async () => {
+    const finished = transfers.filter(isTransferTerminal);
+    if (finished.length === 0 || clearing) return;
     setClearing(true);
+    const removedIds = new Set<string>();
     try {
-      await ipc.transferClear();
-      useApp.setState({ transfers: [] });
-      toast.success(tr("transfer.cleared"));
+      for (const task of finished) {
+        await ipc.transferDelete(task.id);
+        removedIds.add(task.id);
+      }
+      toast.success(tr("transfer.clearedDone", { n: removedIds.size }));
     } catch (e) {
       toast.error(String(e), tr("panel.taskFailed"));
     } finally {
+      if (removedIds.size > 0) {
+        useApp.setState((state) => ({
+          transfers: state.transfers.filter((task) => !removedIds.has(task.id)),
+        }));
+      }
       setClearing(false);
     }
   };
@@ -603,7 +612,7 @@ export function TransferWindow() {
         bottom: "auto",
       }
     : undefined;
-  const pill = (open || transfers.length > 0) && (
+  const pill = !open && transfers.length > 0 && (
     <>
       <button
         ref={pillRef}
@@ -674,8 +683,8 @@ export function TransferWindow() {
         height: layout.height,
       }
     : {
-        right: GAP,
-        top: 96,
+        right: DEFAULT_RIGHT,
+        bottom: DEFAULT_BOTTOM,
         width: DEFAULT_WIDTH,
         height: DEFAULT_HEIGHT,
       };
@@ -697,20 +706,15 @@ export function TransferWindow() {
         onPointerCancel={endDrag}
         onLostPointerCapture={endDrag}
       >
-        <span className="tf-grip" />
-        <Icon name="download" size={12} />
+        <Icon name="zap" size={14} />
         <span className="tf-title">{tr("transfer.title")}</span>
-        {activeCount > 0 && <span className="tf-count">{activeCount}</span>}
+        <small className="tf-sub">
+          {tr("transfer.summary", {
+            total: transfers.length,
+            active: activeCount,
+          })}
+        </small>
         <span className="tf-actions">
-          <button
-            className="tf-btn"
-            type="button"
-            title={tr("transfer.clearTitle")}
-            disabled={transfers.length === 0 || clearing}
-            onClick={() => void clearQueue()}
-          >
-            <Icon name="trash" size={12} />
-          </button>
           <button
             className="tf-btn"
             type="button"
@@ -722,38 +726,56 @@ export function TransferWindow() {
         </span>
       </div>
 
-      <div className="tf-path">
-        <Icon name="folder" size={11} />
-        <span className="tf-path__label">{tr("transfer.downloadTo")}</span>
-        <span className="tf-path__value" title={downloadDir}>
-          {downloadDir || tr("sftp.noDownloadDir")}
-        </span>
-        {downloadDir && (
-          <button
-            className="tf-btn"
-            type="button"
-            title={tr("transfer.openFolder")}
-            onClick={() => {
-              void ipc
-                .localOpenPath(downloadDir)
-                .catch((e) => toast.error(String(e), tr("panel.openFolderFailed")));
-            }}
-          >
-            <Icon name="folder" size={10} />
-          </button>
-        )}
-      </div>
-
       <div className="tf-list">
         {transfers.length === 0 && (
           <div className="tf-empty">{tr("panel.noTasks")}</div>
         )}
         {transfers.map((task) => {
-          const pct = Math.floor(transferPercent(task));
+          const pct = Math.round(transferPercent(task));
           const location = transferLocation(task);
           const eta = transferEtaSeconds(task);
           const busy = !!pending[task.id];
           const canPause = isTransferActive(task) && !task.isDir;
+          const active = isTransferActive(task);
+          const canRetry =
+            task.status === "failed" ||
+            task.status === "completed" ||
+            task.status === "cancelled";
+          const metaParts: string[] = [];
+          if ((task.totalBytes ?? 0) > 0) {
+            metaParts.push(
+              formatTransferSize(
+                task.transferredBytes ?? 0,
+                task.totalBytes ?? 0
+              )
+            );
+          } else if ((task.transferredBytes ?? 0) > 0) {
+            metaParts.push(formatBytes(task.transferredBytes ?? 0));
+          }
+          if (task.status === "running" && task.speed > 0) {
+            metaParts.push(`${formatBytes(task.speed)}/s`);
+          }
+          if (eta !== null) {
+            metaParts.push(
+              eta >= 60
+                ? tr("transfer.remainingMin", {
+                    n: Math.max(1, Math.round(eta / 60)),
+                  })
+                : tr("transfer.remainingSec", {
+                    n: Math.max(1, Math.round(eta)),
+                  })
+            );
+          }
+          if (!active) {
+            metaParts.push(
+              tr(
+                task.direction === "upload"
+                  ? "transfer.direction.upload"
+                  : "transfer.direction.download"
+              )
+            );
+          }
+          const metaText = metaParts.join(" · ");
           return (
             <div
               className="tf-row"
@@ -764,76 +786,79 @@ export function TransferWindow() {
               }}
             >
               <div className="tf-row__head">
+                <Icon
+                  name={task.direction === "upload" ? "upload" : "download"}
+                  size={12}
+                  className={
+                    "tf-row__dir " +
+                    (task.direction === "upload" ? "is-upload" : "is-download")
+                  }
+                />
                 <span
                   className="tf-row__name"
                   title={task.direction === "download" ? task.localPath : task.remotePath}
                 >
-                  <Icon
-                    name={task.direction === "upload" ? "upload" : "download"}
-                    size={11}
-                  />
                   {task.fileName}
                 </span>
-                <span className="tf-row__status">{statusText(task, tr)}</span>
-                {canPause && (
-                  <button
-                    className="tf-btn"
-                    type="button"
-                    disabled={busy}
-                    title={
-                      task.status === "running"
-                        ? tr("panel.pauseTitle")
-                        : tr("panel.resumeTitle")
-                    }
-                    onClick={() => void togglePause(task)}
-                  >
-                    <Icon
-                      name={task.status === "running" ? "pause" : "play"}
-                      size={10}
-                    />
-                  </button>
-                )}
-                {task.status === "failed" && (
-                  <button
-                    className="tf-btn"
-                    type="button"
-                    title={tr("panel.retry")}
-                    onClick={() => retryTask(task)}
-                  >
-                    <Icon name="refresh" size={10} />
-                  </button>
-                )}
-                <button
-                  className="tf-btn"
-                  type="button"
-                  disabled={busy}
-                  title={tr("transfer.delete")}
-                  onClick={() => void deleteTask(task)}
-                >
-                  <Icon name="trash" size={10} />
-                </button>
+                <span className="tf-row__status">{stateLabel(task, tr)}</span>
               </div>
               <div className="tf-row__bar">
                 <span style={{ width: `${pct}%`, background: barColor(task) }} />
               </div>
               <div className="tf-row__meta">
-                <button
-                  className="tf-row__path"
-                  type="button"
-                  title={tr("panel.locate")}
-                  disabled={!location}
-                  onClick={() => void openLocation(task)}
-                >
-                  <Icon name="folder" size={9} />
-                  <span>{location || "-"}</span>
-                </button>
-                <span className="tf-row__size">
-                  {(task.totalBytes ?? 0) > 0
-                    ? `${formatBytes(task.transferredBytes ?? 0)} / ${formatBytes(
-                        task.totalBytes ?? 0
-                      )}`
-                    : ""}
-                  {eta !== null ? ` · ${formatEta(eta)}` : ""}
+                {metaText && <span className="tf-row__stats">{metaText}</span>}
+                {location && !active && (
+                  <button
+                    className="tf-row__path"
+                    type="button"
+                    title={tr("panel.locate")}
+                    onClick={() => void openLocation(task)}
+                  >
+                    <span>{location}</span>
+                  </button>
+                )}
+                <span className="tf-row__spacer" />
+                <span className="tf-row__actions">
+                  {canPause && (
+                    <button
+                      className="tf-btn"
+                      type="button"
+                      disabled={busy}
+                      title={
+                        task.status === "running"
+                          ? tr("panel.pauseTitle")
+                          : tr("panel.resumeTitle")
+                      }
+                      onClick={() => void togglePause(task)}
+                    >
+                      <Icon
+                        name={task.status === "running" ? "pause" : "play"}
+                        size={12}
+                      />
+                    </button>
+                  )}
+                  {canRetry && (
+                    <button
+                      className="tf-btn"
+                      type="button"
+                      title={tr("panel.retry")}
+                      onClick={() => retryTask(task)}
+                    >
+                      <Icon name="refresh" size={12} />
+                    </button>
+                  )}
+                  <button
+                    className="tf-btn"
+                    type="button"
+                    disabled={busy}
+                    title={tr("transfer.delete")}
+                    onClick={() => void deleteTask(task)}
+                  >
+                    <Icon
+                      name={isTransferActive(task) ? "x" : "trash"}
+                      size={12}
+                    />
+                  </button>
                 </span>
               </div>
             </div>
@@ -842,16 +867,30 @@ export function TransferWindow() {
       </div>
 
       <div className="tf-foot">
-        <span
-          className={
-            "ds-dot " + (activeCount > 0 ? "ds-dot--success" : "ds-dot--muted")
-          }
-        />
-        {transfers.length === 0
-          ? tr("panel.noTasks")
-          : activeCount > 0
-            ? tr("transfer.footer")
-            : tr("transfer.footerIdle")}
+        <button
+          className="tf-foot__link"
+          type="button"
+          disabled={finishedCount === 0 || clearing}
+          onClick={() => void clearFinished()}
+        >
+          {tr("transfer.clearDone")}
+        </button>
+        <button
+          className="tf-foot__link"
+          type="button"
+          disabled={!downloadDir}
+          title={downloadDir || tr("sftp.noDownloadDir")}
+          onClick={() => {
+            if (!downloadDir) return;
+            void ipc
+              .localOpenPath(downloadDir)
+              .catch((e) =>
+                toast.error(String(e), tr("panel.openFolderFailed"))
+              );
+          }}
+        >
+          {tr("transfer.openFolder")}
+        </button>
       </div>
 
       <span

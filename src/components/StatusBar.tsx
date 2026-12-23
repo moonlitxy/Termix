@@ -5,7 +5,15 @@ import { broadcastTargets } from "../lib/terminalBroadcast";
 import { useT } from "../lib/i18n";
 import { loadSettings, saveSettings } from "../lib/settings";
 
-export function StatusBar() {
+interface StatusBarProps {
+  hostOpen?: boolean;
+  onToggleHostInspector?: () => void;
+}
+
+export function StatusBar({
+  hostOpen = false,
+  onToggleHostInspector,
+}: StatusBarProps = {}) {
   const t = useT();
   const searchShortcut = appShortcutKey("K");
   const tabs = useApp((s) => s.tabs);
@@ -100,6 +108,24 @@ export function StatusBar() {
             </span>
           )}
         </button>
+        {onToggleHostInspector && (
+          <button
+            className={
+              "status-bar__transfer" + (hostOpen ? " is-active" : "")
+            }
+            type="button"
+            title={
+              hostOpen
+                ? t("titlebar.inspectorHide")
+                : t("titlebar.inspectorShow")
+            }
+            aria-pressed={hostOpen}
+            onClick={onToggleHostInspector}
+          >
+            <Icon name="plug" size={11} />
+            {t("inspector.host")}
+          </button>
+        )}
         <button
           className="status-bar__transfer"
           type="button"

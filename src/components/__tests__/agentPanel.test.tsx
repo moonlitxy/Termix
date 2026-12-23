@@ -31,8 +31,28 @@ describe("AgentPanel 停靠与协议接入回归", () => {
 
   it("Activity Rail 只开关面板并展示运行指示", () => {
     expect(rail).toContain("toggleAgentPanel");
+    expect(rail).toContain("onToggleAgent");
     expect(rail).toContain("agentRunning");
     expect(rail).toContain("activity-rail__agent-dot");
+  });
+
+  it("Agent 按钮位于主导航区，右侧面板独立开关而不再切换主机/Agent 页签", () => {
+    expect(rail.indexOf('t("rail.agent")')).toBeLessThan(
+      rail.indexOf("activity-rail__spacer")
+    );
+    expect(rail).not.toContain("inspectorTab");
+    expect(app).toContain("inspectorMode");
+    expect(app).toContain("onToggleAgent={handleToggleAgent}");
+    expect(app).not.toContain("inspector-reopen");
+    expect(app).toContain("onToggleHostInspector={toggleHostInspector}");
+    expect(app).not.toContain("inspectorTab");
+    const statusBar = read("src/components/StatusBar.tsx");
+    expect(statusBar).toContain("onToggleHostInspector");
+    expect(statusBar).toContain('name="plug"');
+    const inspector = read("src/components/RightInspector.tsx");
+    expect(inspector).not.toContain("insp-tabs");
+    expect(inspector).toContain('name="chevron-left"');
+    expect(inspector).not.toContain('<Icon name="terminal" size={13} />');
   });
 
   it("Agent 面板按标签页保活独立会话，切换标签不重置对话", () => {
@@ -135,10 +155,21 @@ describe("AgentPanel 停靠与协议接入回归", () => {
 
   it("assistant 消息支持段落、列表、代码块与行内代码渲染", () => {
     expect(panel).toContain("parseAgentMarkdown");
-    expect(panel).toContain("parseInlineCode");
+    expect(panel).toContain("parseAgentInline");
+    expect(panel).toContain("agent-md__codeblock");
+    expect(panel).toContain("agent-md__heading");
+    expect(panel).toContain("agent-md__table");
     expect(panel).toContain("agent-md__code");
     expect(panel).toContain("agent-md__inline-code");
     expect(css).toContain(".agent-md__list");
+  });
+
+  it("主机检查器移除无后端作用的巡检摘要卡片", () => {
+    const inspector = read("src/components/RightInspector.tsx");
+    const daylight = read("src/styles/daylight.css");
+    expect(inspector).not.toContain("insp-summary");
+    expect(inspector).not.toContain("generateReport");
+    expect(daylight).not.toContain(".insp-summary");
   });
 
   it("错误提示提供重试上次提问与打开设置", () => {

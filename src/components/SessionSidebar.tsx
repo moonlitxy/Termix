@@ -7,7 +7,7 @@ import { useClampedMenuPosition } from "../lib/contextMenu";
 import { useT } from "../lib/i18n";
 import { confirmDialog, promptDialog, toast } from "../store/feedback";
 import { transferPercent } from "../lib/transfer";
-import { formatBytes } from "../lib/formatBytes";
+import { formatTransferSize } from "./transferFormat";
 import type { Group, Session } from "../types";
 
 const FAVORITES_KEY = "termix.favoriteSessions";
@@ -991,18 +991,28 @@ export function SessionSidebar() {
           <span>{t("sidebar.transfers")}</span>
           <b>{activeTransfer ? `${activeTransferPct}%` : "--"}</b>
         </span>
-        <span className="sidebar-transfer__name">
-          {activeTransfer ? activeTransfer.fileName : t("sidebar.noTransfers")}
+        <span
+          className="sidebar-transfer__name"
+          title={activeTransfer ? activeTransfer.fileName : undefined}
+        >
+          {activeTransfer ? (
+            <>
+              {activeTransfer.fileName}
+              {(activeTransfer.totalBytes ?? 0) > 0 &&
+                ` · ${formatTransferSize(
+                  activeTransfer.transferredBytes ?? 0,
+                  activeTransfer.totalBytes ?? 0
+                )}`}
+            </>
+          ) : (
+            t("sidebar.noTransfers")
+          )}
         </span>
         <span className="sidebar-transfer__bar">
           <i style={{ width: `${activeTransferPct}%` }} />
         </span>
         <span className="sidebar-transfer__foot">
-          <span>
-            {activeTransfer
-              ? `${formatBytes(activeTransfer.transferredBytes ?? 0)} / ${formatBytes(activeTransfer.totalBytes ?? 0)}`
-              : ""}
-          </span>
+          <span>{t("sidebar.transferCount", { n: transfers.length })}</span>
           <b>{t("sidebar.viewAll")}</b>
         </span>
       </button>
