@@ -111,7 +111,7 @@ describe("AgentPanel 停靠与协议接入回归", () => {
     expect(ipc).toContain('invoke<HarnessPluginView[]>("harness_plugin_install_bundled"');
   });
 
-  it("停靠布局保持终端最小宽度并支持拖拽、双击复位", () => {
+  it("检查器布局保持终端最小宽度并支持拖拽、双击复位", () => {
     expect(css).toContain(".workspace-agent-layout");
     expect(css).toContain("min-width: 420px");
     expect(css).toContain("min-width: 300px");
@@ -121,7 +121,7 @@ describe("AgentPanel 停靠与协议接入回归", () => {
     expect(css).toContain("max-height: 560px");
     expect(app).toContain("onDoubleClick={resetAgentRatio}");
     expect(app).toContain("agentSideRatioFromDrag");
-    expect(app).toContain("agentBottomRatioFromDrag");
+    expect(app).toContain('setAgentRatio("right"');
   });
 
   it("支持多服务器并行巡检与只读模型徽标", () => {

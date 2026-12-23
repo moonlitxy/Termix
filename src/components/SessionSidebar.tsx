@@ -6,8 +6,24 @@ import { ipc } from "../lib/ipc";
 import { useClampedMenuPosition } from "../lib/contextMenu";
 import { useT } from "../lib/i18n";
 import { confirmDialog, promptDialog, toast } from "../store/feedback";
-import { SidebarStats } from "./SidebarStats";
+import { transferPercent } from "../lib/transfer";
+import { formatBytes } from "../lib/formatBytes";
 import type { Group, Session } from "../types";
+
+const FAVORITES_KEY = "termix.favoriteSessions";
+
+function loadFavoriteIds(): string[] {
+  try {
+    const raw = localStorage.getItem(FAVORITES_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((v): v is string => typeof v === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 interface CtxMenu {
   x: number;
@@ -28,11 +44,15 @@ interface SidebarCtxMenu {
 
 export function SessionSidebar() {
   const t = useT();
-  const sessions = useApp(selectFilteredSessions);
+  const allSessions = useApp(selectFilteredSessions);
   const searchKeyword = useApp((s) => s.searchKeyword);
   const groups = useApp((s) => s.groups);
   const tabs = useApp((s) => s.tabs);
   const activeTabId = useApp((s) => s.activeTabId);
+  const activity = useApp((s) => s.activity);
+  const setActivity = useApp((s) => s.setActivity);
+  const transfers = useApp((s) => s.transfers);
+  const setTransferWindowOpen = useApp((s) => s.setTransferWindowOpen);
   const openNewConnection = useApp((s) => s.openNewConnection);
   const addTab = useApp((s) => s.addTab);
   const loadSessions = useApp((s) => s.loadSessions);
@@ -80,6 +100,33 @@ export function SessionSidebar() {
     ctx ?? groupCtx ?? sidebarCtx,
     menuRef
   );
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(loadFavoriteIds);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const toggleFavorite = (id: string) => {
+    setFavoriteIds((prev) => {
+      const next = prev.includes(id)
+        ? prev.filter((item) => item !== id)
+        : [...prev, id];
+      try {
+        localStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+  const sessions = favoritesOnly
+    ? allSessions.filter((s) => favoriteIds.includes(s.id))
+    : allSessions;
+  const activeTransfer =
+    transfers.find((task) => task.status === "running") ??
+    transfers.find(
+      (task) => task.status === "paused" || task.status === "interrupted"
+    ) ??
+    transfers[0];
+  const activeTransferPct = activeTransfer
+    ? Math.round(transferPercent(activeTransfer))
+    : 0;
   const draggingSession = sessions.find((s) => s.id === draggingSessionId);
   const searching = searchKeyword.trim().length > 0;
   const ungroupedSessions = sessions.filter((s) => !s.groupId);
@@ -455,10 +502,9 @@ export function SessionSidebar() {
 
   return (
     <div className="session-sidebar">
-      <SidebarStats />
       <div className="session-sidebar__header">
         <span className="session-sidebar__heading">
-          {t("session.sessions")}
+          {t("sidebar.connections")}
           <span className="session-sidebar__count">{sessions.length}</span>
         </span>
         <div className="session-sidebar__header-actions">
@@ -512,6 +558,82 @@ export function SessionSidebar() {
           }}
         />
       </div>
+      <button
+        className="session-sidebar__new"
+        type="button"
+        onClick={() => openNewConnection()}
+      >
+        <Icon name="plus" size={14} />
+        <span>{t("session.newConnTitle")}</span>
+      </button>
+      <nav className="sidebar-nav" aria-label={t("sidebar.connections")}>
+        <button
+          className={
+            "sidebar-nav__row" + (activity === "overview" ? " is-active" : "")
+          }
+          type="button"
+          onClick={() => {
+            setFavoritesOnly(false);
+            setActivity("overview");
+          }}
+        >
+          <Icon name="grid-2x2" size={15} />
+          <span>{t("rail.overview")}</span>
+          <span className="sidebar-nav__count">{sessions.length}</span>
+        </button>
+        <button
+          className={
+            "sidebar-nav__row" +
+            (activity === "terminal" && !favoritesOnly ? " is-active" : "")
+          }
+          type="button"
+          onClick={() => {
+            setFavoritesOnly(false);
+            setActivity("terminal");
+          }}
+        >
+          <Icon name="clock" size={15} />
+          <span>{t("sidebar.recent")}</span>
+          <span className="sidebar-nav__count">{recentSessions.length}</span>
+        </button>
+        <button
+          className={
+            "sidebar-nav__row" + (favoritesOnly ? " is-active" : "")
+          }
+          type="button"
+          onClick={() => setFavoritesOnly(true)}
+        >
+          <Icon name="star" size={15} />
+          <span>{t("sidebar.favorites")}</span>
+          <span className="sidebar-nav__count">{favoriteIds.length}</span>
+        </button>
+        <button
+          className={
+            "sidebar-nav__row" + (activity === "forward" ? " is-active" : "")
+          }
+          type="button"
+          onClick={() => {
+            setFavoritesOnly(false);
+            setActivity("forward");
+          }}
+        >
+          <Icon name="arrow-right-to-line" size={15} />
+          <span>{t("rail.forward")}</span>
+        </button>
+        <button
+          className={
+            "sidebar-nav__row" + (activity === "snippets" ? " is-active" : "")
+          }
+          type="button"
+          onClick={() => {
+            setFavoritesOnly(false);
+            setActivity("snippets");
+          }}
+        >
+          <Icon name="scroll-text" size={15} />
+          <span>{t("rail.snippets")}</span>
+        </button>
+      </nav>
       <div className="session-sidebar__body">
         <div
           className="session-sidebar__empty-area"
@@ -526,9 +648,11 @@ export function SessionSidebar() {
           onDragLeave={handleUngroupedDragLeave}
           onDrop={(e) => void handleUngroupedDrop(e)}
         >
-        <div className="session-sidebar__section-title">{t("session.recent")}</div>
+        <div className="session-sidebar__section-title">{t("session.sessions")}</div>
         {sessions.length === 0 ? (
-          <div className="session-sidebar__empty">{t("session.empty")}</div>
+          <div className="session-sidebar__empty">
+            {favoritesOnly ? t("sidebar.noFavorites") : t("session.empty")}
+          </div>
         ) : recentSessions.length === 0 ? (
           <div className="session-sidebar__empty">{t("session.noRecent")}</div>
         ) : (
@@ -536,7 +660,7 @@ export function SessionSidebar() {
         )}
 
         <div className="session-sidebar__section-head">
-          <span className="session-sidebar__section-title">{t("session.groups")}</span>
+          <span className="session-sidebar__section-title">{t("sidebar.groups")}</span>
           <button
             className="ds-btn ds-btn--tertiary ds-btn--icon"
             type="button"
@@ -726,6 +850,24 @@ export function SessionSidebar() {
           <button
             type="button"
             className="ctx-menu__item"
+            title={
+              favoriteIds.includes(ctx.session.id)
+                ? t("sidebar.favoriteRemove")
+                : t("sidebar.favoriteAdd")
+            }
+            onClick={() => {
+              toggleFavorite(ctx.session.id);
+              setCtx(null);
+            }}
+          >
+            <Icon name="star" size={12} />
+            {favoriteIds.includes(ctx.session.id)
+              ? t("sidebar.favoriteRemove")
+              : t("sidebar.favoriteAdd")}
+          </button>
+          <button
+            type="button"
+            className="ctx-menu__item"
             title={t("session.copyConnTitle")}
             onClick={() => {
               void handleCopyInfo(ctx.session);
@@ -837,6 +979,33 @@ export function SessionSidebar() {
           </button>
         </div>
       )}
+      <button
+        className="sidebar-transfer"
+        type="button"
+        onClick={() => setTransferWindowOpen(true)}
+      >
+        <span className="sidebar-transfer__top">
+          <span className="sidebar-transfer__ico">
+            <Icon name="zap" size={12} />
+          </span>
+          <span>{t("sidebar.transfers")}</span>
+          <b>{activeTransfer ? `${activeTransferPct}%` : "--"}</b>
+        </span>
+        <span className="sidebar-transfer__name">
+          {activeTransfer ? activeTransfer.fileName : t("sidebar.noTransfers")}
+        </span>
+        <span className="sidebar-transfer__bar">
+          <i style={{ width: `${activeTransferPct}%` }} />
+        </span>
+        <span className="sidebar-transfer__foot">
+          <span>
+            {activeTransfer
+              ? `${formatBytes(activeTransfer.transferredBytes ?? 0)} / ${formatBytes(activeTransfer.totalBytes ?? 0)}`
+              : ""}
+          </span>
+          <b>{t("sidebar.viewAll")}</b>
+        </span>
+      </button>
     </div>
   );
 }

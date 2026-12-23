@@ -2,6 +2,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import "./styles/tokens.css";
 import "./styles/global.css";
+import "./styles/daylight.css";
 import "@xterm/xterm/css/xterm.css";
 import { applyAppearance } from "./lib/settings";
 

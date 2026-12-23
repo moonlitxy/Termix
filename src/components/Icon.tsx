@@ -27,6 +27,7 @@ import infoCircle from "../assets/icons/info-circle.svg?raw";
 import key from "../assets/icons/key.svg?raw";
 import logo from "../assets/icons/logo.svg?raw";
 import moreH from "../assets/icons/more-h.svg?raw";
+import moon from "../assets/icons/moon.svg?raw";
 import panelBottom from "../assets/icons/panel-bottom.svg?raw";
 import pause from "../assets/icons/pause.svg?raw";
 import play from "../assets/icons/play.svg?raw";
@@ -41,6 +42,8 @@ import sidebar from "../assets/icons/sidebar.svg?raw";
 import sidebarLeft from "../assets/icons/sidebar-left.svg?raw";
 import sidebarRight from "../assets/icons/sidebar-right.svg?raw";
 import sparkles from "../assets/icons/sparkles.svg?raw";
+import star from "../assets/icons/star.svg?raw";
+import sun from "../assets/icons/sun.svg?raw";
 import terminalSvg from "../assets/icons/terminal.svg?raw";
 import trash from "../assets/icons/trash.svg?raw";
 import upload from "../assets/icons/upload.svg?raw";
@@ -82,6 +85,7 @@ const ICONS: Record<string, string> = {
   "info-circle": infoCircle,
   key,
   logo,
+  moon,
   "more-h": moreH,
   "panel-bottom": panelBottom,
   "panel-left": sidebarLeft,
@@ -97,6 +101,8 @@ const ICONS: Record<string, string> = {
   settings,
   sidebar,
   sparkles,
+  star,
+  sun,
   terminal: terminalSvg,
   trash,
   upload,

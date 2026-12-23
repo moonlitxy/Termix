@@ -113,9 +113,9 @@ describe("settings", () => {
     );
   });
 
-  it("旧版跟随系统设置迁移为深色", () => {
+  it("旧版跟随系统设置迁移为默认浅色", () => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ theme: "system" }));
-    expect(loadSettings().theme).toBe("dark");
+    expect(loadSettings().theme).toBe("light");
   });
 
   it("用户选择浅色后下次启动仍为浅色", () => {

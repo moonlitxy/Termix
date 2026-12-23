@@ -29,6 +29,7 @@ import { FeedbackHost } from "./components/FeedbackHost";
 import { CommandPalette } from "./components/CommandPalette";
 import { AuthPromptHost } from "./components/AuthPromptHost";
 import { AgentPanel } from "./components/AgentPanel";
+import { RightInspector } from "./components/RightInspector";
 import { Icon } from "./components/Icon";
 import {
   ipc,
@@ -46,11 +47,7 @@ import { useUpdate } from "./store/update";
 import { confirmDialog, toast } from "./store/feedback";
 import { selectWorkspaceTargetTab } from "./lib/workspaceTarget";
 import { sftpRatioFromDrag, sftpSideRatioFromDrag } from "./lib/sftpLayout";
-import {
-  agentBottomRatioFromDrag,
-  agentSideRatioFromDrag,
-  defaultAgentRatio,
-} from "./lib/agentLayout";
+import { agentSideRatioFromDrag, defaultAgentRatio } from "./lib/agentLayout";
 import {
   applyAppearance,
   loadSettings,
@@ -61,6 +58,9 @@ import {
 // 非终端视图按需加载（首屏不下载，减小初始 bundle）
 // 组件为命名导出，转换为 default 供 lazy 使用
 const SftpView = lazy(() => import("./components/SftpView").then((m) => ({ default: m.SftpView })));
+const OverviewView = lazy(() =>
+  import("./components/OverviewView").then((m) => ({ default: m.OverviewView }))
+);
 const ForwardView = lazy(() =>
   import("./components/ForwardView").then((m) => ({ default: m.ForwardView }))
 );
@@ -146,11 +146,18 @@ export default function App() {
   const sidebarCollapsed = useApp((s) => s.sidebarCollapsed);
   const sftpContext = useApp((s) => s.sftpContext);
   const agentPanelOpen = useApp((s) => s.agentPanelOpen);
-  const agentDockPosition = useApp((s) => s.agentDockPosition);
-  const agentLeftRatio = useApp((s) => s.agentLeftRatio);
   const agentRightRatio = useApp((s) => s.agentRightRatio);
-  const agentBottomRatio = useApp((s) => s.agentBottomRatio);
   const setAgentRatio = useApp((s) => s.setAgentRatio);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorTab, setInspectorTab] = useState<"host" | "agent">("host");
+  const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
+  const [quickTheme, setQuickTheme] = useState<"light" | "dark">(
+    () => loadSettings().theme
+  );
+  const [quickFont, setQuickFont] = useState(() => loadSettings().fontSize);
+  const [quickRefresh, setQuickRefresh] = useState(
+    () => loadSettings().monitorInterval
+  );
   const stackRef = useRef<HTMLDivElement>(null);
   const agentLayoutRef = useRef<HTMLDivElement>(null);
   const closePromptRef = useRef(false);
@@ -196,7 +203,7 @@ export default function App() {
   >(null);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [sftpRatio, setSftpRatio] = useState(() =>
-    Math.min(0.8, Math.max(0.15, loadSettings().sftpPanelRatio || 0.4))
+    Math.min(0.8, Math.max(0.15, loadSettings().sftpPanelRatio || 0.22))
   );
   const [sftpSideRatio, setSftpSideRatio] = useState(() =>
     Math.min(0.65, Math.max(0.15, loadSettings().sftpPanelSideRatio || 0.28))
@@ -318,57 +325,35 @@ export default function App() {
     });
   };
 
-  const currentAgentRatio =
-    agentDockPosition === "left"
-      ? agentLeftRatio
-      : agentDockPosition === "bottom"
-        ? agentBottomRatio
-        : agentRightRatio;
-  const visibleAgentRatio = agentDragRatio ?? currentAgentRatio;
+  const visibleAgentRatio = agentDragRatio ?? agentRightRatio;
 
   const startAgentResize = (e: React.PointerEvent) => {
     const layout = agentLayoutRef.current;
-    if (!layout || !agentPanelOpen) return;
-    const panel = layout.querySelector<HTMLElement>(".workspace-agent-panel");
+    if (!layout || !inspectorOpen) return;
+    const panel = layout.querySelector<HTMLElement>(".inspector-column");
     const main = layout.querySelector<HTMLElement>(".workspace");
     if (!panel || !main) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     setAgentResizing(true);
-    if (agentDockPosition === "bottom") {
-      agentDragRef.current = {
-        orientation: "horizontal",
-        startPanelHeight: panel.getBoundingClientRect().height,
-        startMainHeight: main.getBoundingClientRect().height,
-        startY: e.clientY,
-      };
-      return;
-    }
     agentDragRef.current = {
       orientation: "vertical",
       startPanelWidth: panel.getBoundingClientRect().width,
       startMainWidth: main.getBoundingClientRect().width,
       startX: e.clientX,
-      side: agentDockPosition,
+      side: "right",
     };
   };
 
   const moveAgentResize = (e: React.PointerEvent) => {
     const drag = agentDragRef.current;
-    if (!drag) return;
-    const ratio =
-      drag.orientation === "horizontal"
-        ? agentBottomRatioFromDrag(
-            drag.startPanelHeight,
-            drag.startMainHeight,
-            e.clientY - drag.startY
-          )
-        : agentSideRatioFromDrag(
-            drag.startPanelWidth,
-            drag.startMainWidth,
-            e.clientX - drag.startX,
-            drag.side
-          );
+    if (!drag || drag.orientation !== "vertical") return;
+    const ratio = agentSideRatioFromDrag(
+      drag.startPanelWidth,
+      drag.startMainWidth,
+      e.clientX - drag.startX,
+      drag.side
+    );
     agentDragRatioRef.current = ratio;
     setAgentDragRatio(ratio);
   };
@@ -379,33 +364,63 @@ export default function App() {
     setAgentResizing(false);
     const ratio = agentDragRatioRef.current;
     if (ratio !== null) {
-      setAgentRatio(agentDockPosition, ratio);
+      setAgentRatio("right", ratio);
       agentDragRatioRef.current = null;
       setAgentDragRatio(null);
     }
   };
 
   const resetAgentRatio = () => {
-    const ratio = defaultAgentRatio(agentDockPosition);
+    const ratio = defaultAgentRatio("right");
     agentDragRatioRef.current = null;
     setAgentDragRatio(null);
-    setAgentRatio(agentDockPosition, ratio);
+    setAgentRatio("right", ratio);
   };
 
   const adjustAgentRatio = (delta: number) => {
-    const ratio = Math.min(0.65, Math.max(0.15, currentAgentRatio + delta));
-    setAgentRatio(agentDockPosition, ratio);
+    const ratio = Math.min(0.65, Math.max(0.15, agentRightRatio + delta));
+    setAgentRatio("right", ratio);
   };
 
   // Theme and typography are application-wide; apply saved changes live.
   useEffect(() => {
-    const sync = () => applyAppearance(loadSettings());
+    const sync = () => {
+      const next = loadSettings();
+      applyAppearance(next);
+      setQuickTheme(next.theme);
+      setQuickFont(next.fontSize);
+      setQuickRefresh(next.monitorInterval);
+    };
     sync();
     window.addEventListener(SETTINGS_CHANGE_EVENT, sync);
     return () => {
       window.removeEventListener(SETTINGS_CHANGE_EVENT, sync);
     };
   }, []);
+
+  // AgentPanel 自身关闭时（右上角 ×）回到主机页签。
+  useEffect(() => {
+    if (!agentPanelOpen && inspectorTab === "agent") setInspectorTab("host");
+  }, [agentPanelOpen, inspectorTab]);
+
+  // 设置 / 帮助为整页视图，右侧检查器不再展示 Agent，切回主机页签。
+  useEffect(() => {
+    if (
+      (activity === "settings" || activity === "help") &&
+      inspectorTab === "agent"
+    ) {
+      setInspectorTab("host");
+    }
+  }, [activity, inspectorTab]);
+
+  useEffect(() => {
+    if (!quickSettingsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setQuickSettingsOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [quickSettingsOpen]);
 
   // 系统文件拖到非上传区域时阻止 webview 打开本地文件。
   useEffect(() => {
@@ -707,7 +722,19 @@ export default function App() {
     // 避免 xterm 实例被销毁导致切回后 SSH 会话输出与状态丢失。
     const isTerm = activity === "terminal" || activity === "sftp";
     let activityView: ReactNode = null;
-    if (activity === "forward") {
+    if (activity === "overview") {
+      activityView = (
+        <Suspense fallback={<ViewLoading />}>
+          <OverviewView />
+        </Suspense>
+      );
+    } else if (activity === "files") {
+      activityView = (
+        <Suspense fallback={<ViewLoading />}>
+          <SftpView />
+        </Suspense>
+      );
+    } else if (activity === "forward") {
       activityView = (
         <Suspense fallback={<ViewLoading />}>
           <ForwardView />
@@ -907,6 +934,7 @@ export default function App() {
           className={
             "workspace__terminal-stack" +
             (isTerm ? "" : " is-hidden") +
+            (hasTabs ? " has-tabs" : "") +
             (panelResizing ? " is-panel-resizing" : "") +
             " is-sftp-dock-" +
             sftpPanelPosition
@@ -915,7 +943,9 @@ export default function App() {
           <div className="workspace__dock-layout">
             <div
               key="terminal"
-              className="workspace__dock-terminal"
+              className={
+                "workspace__dock-terminal" + (hasTabs ? " has-tabs" : "")
+              }
               style={{
                 flexGrow: terminalGrow,
                 flexShrink: 1,
@@ -938,17 +968,14 @@ export default function App() {
   };
 
   const agentVisible =
-    agentPanelOpen && activity !== "settings" && activity !== "help";
-  const agentResizer = agentVisible ? (
+    inspectorOpen &&
+    inspectorTab === "agent" &&
+    activity !== "settings" && activity !== "help";
+  const agentResizer = (
     <div
-      className={
-        "workspace-agent-resizer" +
-        (agentDockPosition === "bottom" ? "" : " is-vertical")
-      }
+      className="workspace-agent-resizer is-vertical"
       role="separator"
-      aria-orientation={
-        agentDockPosition === "bottom" ? "horizontal" : "vertical"
-      }
+      aria-orientation="vertical"
       aria-label={t("agent.dock")}
       aria-valuenow={Math.round(visibleAgentRatio * 100)}
       aria-valuemin={15}
@@ -961,30 +988,16 @@ export default function App() {
       onLostPointerCapture={endAgentResize}
       onDoubleClick={resetAgentRatio}
       onKeyDown={(e) => {
-        if (agentDockPosition === "bottom") {
-          if (e.key === "ArrowUp") {
-            e.preventDefault();
-            adjustAgentRatio(0.02);
-          } else if (e.key === "ArrowDown") {
-            e.preventDefault();
-            adjustAgentRatio(-0.02);
-          }
-          return;
-        }
-        const growKey =
-          agentDockPosition === "left" ? "ArrowRight" : "ArrowLeft";
-        const shrinkKey =
-          agentDockPosition === "left" ? "ArrowLeft" : "ArrowRight";
-        if (e.key === growKey) {
+        if (e.key === "ArrowLeft") {
           e.preventDefault();
           adjustAgentRatio(0.02);
-        } else if (e.key === shrinkKey) {
+        } else if (e.key === "ArrowRight") {
           e.preventDefault();
           adjustAgentRatio(-0.02);
         }
       }}
     />
-  ) : null;
+  );
 
   const agentLayoutStyle = {
     "--agent-ratio": String(visibleAgentRatio),
@@ -993,9 +1006,22 @@ export default function App() {
   return (
     <div className={windowMaximized ? "app is-maximized" : "app"}>
       <div className="app__body">
-        <TitleBar />
         <div className="app__main-row">
-          <ActivityRail />
+          <ActivityRail
+            inspectorOpen={inspectorOpen}
+            inspectorTab={inspectorTab}
+            onOpenAgent={() => {
+              if (inspectorOpen && inspectorTab === "agent") {
+                setInspectorTab("host");
+                useApp.getState().setAgentPanelOpen(false);
+              } else {
+                setInspectorOpen(true);
+                setInspectorTab("agent");
+                useApp.getState().setAgentPanelOpen(true);
+              }
+            }}
+            onOpenQuickSettings={() => setQuickSettingsOpen((v) => !v)}
+          />
           <div
             className={
               "app-sidebar" + (sidebarCollapsed ? " is-collapsed" : "")
@@ -1005,25 +1031,138 @@ export default function App() {
             <SessionSidebar />
           </div>
           <div className="workspace-shell">
+            <TitleBar
+              inspectorOpen={inspectorOpen}
+              onToggleInspector={() => setInspectorOpen((v) => !v)}
+            />
             <div
               ref={agentLayoutRef}
               className={
-                "workspace-agent-layout is-dock-" +
-                agentDockPosition +
+                "workspace-agent-layout is-dock-right" +
+                (inspectorOpen ? "" : " is-inspector-collapsed") +
                 (agentVisible ? " is-agent-open" : "") +
                 (agentResizing ? " is-agent-resizing" : "")
               }
               style={agentLayoutStyle}
             >
               <div className="workspace">{renderMain()}</div>
-              {agentResizer}
-              <AgentPanel visible={agentVisible} />
+              {inspectorOpen && agentResizer}
+              <div
+                className={
+                  "inspector-column" + (agentVisible ? " is-agent" : "")
+                }
+              >
+                <RightInspector
+                  tab={inspectorTab}
+                  onTab={(next) => setInspectorTab(next)}
+                  onCollapse={() => setInspectorOpen(false)}
+                />
+                <AgentPanel visible={agentVisible} />
+              </div>
             </div>
+            <StatusBar />
             <TransferWindow />
           </div>
         </div>
       </div>
-      <StatusBar />
+      {quickSettingsOpen && (
+        <>
+          <div
+            className="quick-settings__backdrop"
+            onClick={() => setQuickSettingsOpen(false)}
+          />
+          <div
+            className="quick-settings"
+            role="dialog"
+            aria-label={t("quick.title")}
+          >
+            <div className="quick-settings__head">
+              <strong>{t("quick.title")}</strong>
+              <button
+                className="ds-btn ds-btn--tertiary ds-btn--icon"
+                type="button"
+                aria-label={t("common.close")}
+                onClick={() => setQuickSettingsOpen(false)}
+              >
+                <Icon name="x" size={13} />
+              </button>
+            </div>
+            <div className="quick-settings__row">
+              <small>{t("quick.appearance")}</small>
+              <div className="quick-settings__seg">
+                {(["light", "dark"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={quickTheme === m ? "is-active" : ""}
+                    onClick={() => {
+                      saveSettings({ ...loadSettings(), theme: m });
+                      setQuickTheme(m);
+                    }}
+                  >
+                    <Icon name={m === "light" ? "sun" : "moon"} size={12} />
+                    {m === "light" ? t("st.theme.light") : t("st.theme.dark")}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="quick-settings__row">
+              <small>{t("quick.fontSize")}</small>
+              <div className="quick-settings__seg">
+                {(
+                  [
+                    ["quick.small", 12],
+                    ["quick.medium", 13],
+                    ["quick.large", 14],
+                  ] as const
+                ).map(([key, size]) => (
+                  <button
+                    key={size}
+                    type="button"
+                    className={quickFont === size ? "is-active" : ""}
+                    onClick={() => {
+                      saveSettings({ ...loadSettings(), fontSize: size });
+                      setQuickFont(size);
+                    }}
+                  >
+                    {t(key)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="quick-settings__row">
+              <small>{t("quick.refresh")}</small>
+              <div className="quick-settings__seg">
+                {[1000, 2000, 5000].map((ms) => (
+                  <button
+                    key={ms}
+                    type="button"
+                    className={quickRefresh === ms ? "is-active" : ""}
+                    onClick={() => {
+                      saveSettings({ ...loadSettings(), monitorInterval: ms });
+                      setQuickRefresh(ms);
+                    }}
+                  >
+                    {t("quick.seconds", { n: ms / 1000 })}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="quick-settings__foot">
+              <button
+                className="link-btn"
+                type="button"
+                onClick={() => {
+                  setQuickSettingsOpen(false);
+                  useApp.getState().setActivity("settings");
+                }}
+              >
+                {t("quick.more")}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
       <CommandPalette />
       <NewConnectionDialog />
       <UpdateDialog />

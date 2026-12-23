@@ -10,7 +10,7 @@ const AGENT_RATIO_MIN = 0.15;
 const AGENT_RATIO_MAX = 0.65;
 
 export const DEFAULT_AGENT_RATIOS: Record<AgentDockPosition, number> = {
-  right: 0.28,
+  right: 0.235,
   left: 0.28,
   bottom: 0.4,
 };

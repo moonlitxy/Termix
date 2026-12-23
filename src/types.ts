@@ -168,8 +168,10 @@ export interface TransferProgressEvent {
 
 /** 主功能区（Activity Rail） */
 export type Activity =
+  | "overview"
   | "terminal"
   | "sftp"
+  | "files"
   | "forward"
   | "snippets"
   | "monitor"

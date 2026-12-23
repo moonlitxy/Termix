@@ -7,17 +7,20 @@ import { loadSettings, saveSettings } from "../lib/settings";
 
 export function StatusBar() {
   const t = useT();
-  const newSessionShortcut = appShortcutKey("T");
-  const disconnectShortcut = appShortcutKey("D");
-  const commandInputShortcut = appShortcutKey("L");
+  const searchShortcut = appShortcutKey("K");
   const tabs = useApp((s) => s.tabs);
   const activeTabId = useApp((s) => s.activeTabId);
+  const sessions = useApp((s) => s.sessions);
   const transfers = useApp((s) => s.transfers);
   const transferWindowOpen = useApp((s) => s.transferWindowOpen);
   const setTransferWindowOpen = useApp((s) => s.setTransferWindowOpen);
   const broadcastInput = useApp((s) => s.broadcastInput);
   const toggleBroadcastInput = useApp((s) => s.toggleBroadcastInput);
+  const setActivity = useApp((s) => s.setActivity);
   const activeTab = tabs.find((t) => t.id === activeTabId && !t.hidden);
+  const session = activeTab
+    ? sessions.find((s) => s.id === activeTab.sessionId)
+    : undefined;
   const connected = activeTab?.status === "connected";
   const connecting = activeTab?.status === "connecting";
   const statusText = connecting
@@ -51,8 +54,12 @@ export function StatusBar() {
           <span className={"ds-dot " + statusClass} />
           {statusText}
         </span>
-        <span className="status-bar__item">UTF-8</span>
-        <span className="status-bar__item">SSH-2</span>
+        {session && (
+          <span className="status-bar__item status-bar__host">
+            {session.name}
+          </span>
+        )}
+        <span className="status-bar__item">SSH-2 · UTF-8</span>
       </div>
       <div className="status-bar__right">
         <button
@@ -71,7 +78,9 @@ export function StatusBar() {
           <Icon name="send" size={11} />
           {t("statusbar.broadcast")}
           {broadcastInput && broadcastTargetsCount > 0 && (
-            <span className="status-bar__transfer-count">{broadcastTargetsCount}</span>
+            <span className="status-bar__transfer-count">
+              {broadcastTargetsCount}
+            </span>
           )}
         </button>
         <button
@@ -86,17 +95,22 @@ export function StatusBar() {
           <Icon name="bar" size={11} />
           {t("statusbar.resources")}
           {activeTransfers > 0 && (
-            <span className="status-bar__transfer-count">{activeTransfers}</span>
+            <span className="status-bar__transfer-count">
+              {activeTransfers}
+            </span>
           )}
         </button>
+        <button
+          className="status-bar__transfer"
+          type="button"
+          title={t("rail.monitor")}
+          onClick={() => setActivity("monitor")}
+        >
+          <Icon name="bar" size={11} />
+          {t("rail.monitor")}
+        </button>
         <span className="status-bar__shortcut">
-          {t("tab.commandInput")} <span className="ds-kbd">{commandInputShortcut}</span>
-        </span>
-        <span className="status-bar__shortcut">
-          {t("statusbar.terminal")} <span className="ds-kbd">{newSessionShortcut}</span> {t("statusbar.newSession")}
-        </span>
-        <span className="status-bar__shortcut">
-          {t("statusbar.disconnect")} <span className="ds-kbd">{disconnectShortcut}</span>
+          <span className="ds-kbd">{searchShortcut}</span> {t("titlebar.search")}
         </span>
       </div>
     </div>

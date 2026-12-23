@@ -26,9 +26,16 @@ import { toast } from "../store/feedback";
 import { ipc } from "../lib/ipc";
 import { applyAppearance, loadSettings, saveSettings } from "../lib/settings";
 
-export function TitleBar() {
+export function TitleBar({
+  inspectorOpen = true,
+  onToggleInspector,
+}: {
+  inspectorOpen?: boolean;
+  onToggleInspector?: () => void;
+} = {}) {
   const t = useT();
   const setActivity = useApp((s) => s.setActivity);
+  const activity = useApp((s) => s.activity);
   const openPalette = useApp((s) => s.openPalette);
   const sidebarCollapsed = useApp((s) => s.sidebarCollapsed);
   const toggleSidebarCollapsed = useApp((s) => s.toggleSidebarCollapsed);
@@ -56,6 +63,24 @@ export function TitleBar() {
   const defaultAvatarName =
     avatar.id === DEFAULT_AVATAR_ID ? t("avatar.defaultName") : avatarName(avatar.id);
   const displayAvatarName = avatarNames[avatar.id] ?? defaultAvatarName;
+  const activityLabel =
+    activity === "overview"
+      ? t("rail.overview")
+      : activity === "files"
+        ? t("rail.files")
+        : activity === "forward"
+          ? t("rail.forward")
+          : activity === "snippets"
+            ? t("rail.snippets")
+            : activity === "monitor"
+              ? t("rail.monitor")
+              : activity === "settings"
+                ? t("titlebar.settings")
+                : activity === "help"
+                  ? t("rail.help")
+                  : activity === "plugins"
+                    ? t("app.plugins")
+                    : t("rail.terminal");
 
   useEffect(() => {
     setCurLang(getLang());
@@ -157,7 +182,7 @@ export function TitleBar() {
         if (e.target === e.currentTarget) void windowControls.toggleMaximize();
       }}
     >
-      <WindowControls />
+      {isWindows && <WindowControls />}
       <div className="titlebar__left">
         <button
           className={
@@ -181,7 +206,11 @@ export function TitleBar() {
         </button>
         <span className="titlebar__brand">
           <span className="titlebar__brand-text">Termix</span>
+          <span className="titlebar__crumb-sep">/</span>
+          <span className="titlebar__crumb-current">{activityLabel}</span>
         </span>
+      </div>
+      <div className="titlebar__center">
         <button
           className="titlebar__search"
           type="button"
@@ -194,6 +223,54 @@ export function TitleBar() {
         </button>
       </div>
       <div className="titlebar__right">
+        <button
+          className={
+            "titlebar__panel-toggle" + (inspectorOpen ? " is-open" : "")
+          }
+          type="button"
+          title={
+            inspectorOpen
+              ? t("titlebar.inspectorHide")
+              : t("titlebar.inspectorShow")
+          }
+          aria-label={
+            inspectorOpen
+              ? t("titlebar.inspectorHide")
+              : t("titlebar.inspectorShow")
+          }
+          aria-pressed={inspectorOpen}
+          onClick={() => onToggleInspector?.()}
+        >
+          <Icon name="panel-right" size={15} />
+        </button>
+        <div
+          className="titlebar__theme"
+          role="group"
+          aria-label={t("avatar.theme")}
+        >
+          {(["light", "dark"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              className={
+                "titlebar__theme-btn" + (curTheme === m ? " is-active" : "")
+              }
+              title={m === "light" ? t("st.theme.light") : t("st.theme.dark")}
+              aria-label={m === "light" ? t("st.theme.light") : t("st.theme.dark")}
+              onClick={() => handleSwitchTheme(m)}
+            >
+              <Icon name={m === "light" ? "sun" : "moon"} size={14} />
+            </button>
+          ))}
+        </div>
+        <button
+          className="titlebar__new"
+          type="button"
+          onClick={() => useApp.getState().openNewConnection()}
+        >
+          <Icon name="plus" size={13} />
+          <span>{t("session.newConnTitle")}</span>
+        </button>
         <div className="titlebar__avatar-wrap">
           <button
             className={

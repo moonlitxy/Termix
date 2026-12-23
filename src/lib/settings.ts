@@ -85,18 +85,18 @@ export const SETTINGS_KEY = "termix.settings";
 export const SETTINGS_CHANGE_EVENT = "termix-settings-change";
 
 export const DEFAULT_SETTINGS: Settings = {
-  theme: "dark",
+  theme: "light",
   fontFamily: "system",
   fontSize: 13,
   cursorStyle: "block",
   scrollback: 5000,
   monitorInterval: 2000,
   sftpPanelPosition: "bottom",
-  sftpPanelRatio: 0.4,
+  sftpPanelRatio: 0.22,
   sftpPanelSideRatio: 0.28,
   rightPanelExpanded: false,
   transferWindowOpen: false,
-  commandInputDefaultOpen: false,
+  commandInputDefaultOpen: true,
   sidebarCollapsed: false,
   sftpCollapsed: false,
   lastLocalPath: "",
@@ -108,7 +108,7 @@ export const DEFAULT_SETTINGS: Settings = {
   agentPanelOpen: false,
   agentDockPosition: "right",
   agentLeftRatio: 0.28,
-  agentRightRatio: 0.28,
+  agentRightRatio: 0.235,
   agentBottomRatio: 0.4,
   agentHarnessId: "opencode",
   agentMode: "agent",
@@ -128,8 +128,11 @@ export function loadSettings(): Settings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<Settings> & { theme?: string };
-    // 旧版本曾提供「跟随系统」；为保证默认深色，迁移为明确深色。
-    const theme: Settings["theme"] = parsed.theme === "light" ? "light" : "dark";
+    // 旧版本曾提供「跟随系统」；无明确主题时回退到默认主题（云白浅色）。
+    const theme: Settings["theme"] =
+      parsed.theme === "dark" || parsed.theme === "light"
+        ? parsed.theme
+        : DEFAULT_SETTINGS.theme;
     const sftpPanelPosition: SftpPanelPosition =
       parsed.sftpPanelPosition === "left" || parsed.sftpPanelPosition === "right"
         ? parsed.sftpPanelPosition
