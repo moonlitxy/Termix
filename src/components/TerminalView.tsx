@@ -21,7 +21,10 @@ import { confirmDialog } from "../store/feedback";
 import { loadSettings, SETTINGS_CHANGE_EVENT } from "../lib/settings";
 import { useClampedMenuPosition } from "../lib/contextMenu";
 import { broadcastTargets } from "../lib/terminalBroadcast";
-import { scheduleRemoteCwdSync } from "../lib/shellCommand";
+import {
+  noteTerminalOutput,
+  scheduleRemoteCommandSync,
+} from "../lib/shellCommand";
 import { extractCdFromLine } from "../lib/cdPath";
 import {
   createTerminalCommandTracker,
@@ -174,7 +177,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
         // 无换行的粘贴只写入输入缓冲；cwd 同步必须等用户回车后由 onData 跟踪触发。
         await ipc.terminalWrite(current.connectionId, current.shellId, text);
         if (runNow) {
-          scheduleRemoteCwdSync(text, current.connectionId, current.shellId);
+          scheduleRemoteCommandSync(text, current.connectionId, current.shellId);
         }
       } catch (e) {
         console.error("terminal clipboard write failed:", e);
@@ -233,6 +236,8 @@ export function TerminalView({ tab }: { tab: Tab }) {
       if (!pendingOutput) return;
       const chunk = pendingOutput;
       pendingOutput = "";
+      const shellId = tabRef.current.shellId;
+      if (shellId) noteTerminalOutput(shellId, chunk);
       if (!cancelled) terminal.write(highlightPrompt(chunk));
     };
 
@@ -298,7 +303,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
         }
         // cd/pushd 等命令会改变 shell CWD，让底部文件面板跟随终端。
         if (t.connectionId && t.shellId) {
-          scheduleRemoteCwdSync(cmd, t.connectionId, t.shellId);
+          scheduleRemoteCommandSync(cmd, t.connectionId, t.shellId);
         }
       }
       if (t.connectionId && t.shellId) {
@@ -597,7 +602,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
       // 右键粘贴同理：不能因为面板里出现了 cd 命令就提前切换 SFTP 目录。
       await ipc.terminalWrite(cur.connectionId, cur.shellId, text);
       if (runNow) {
-        scheduleRemoteCwdSync(text, cur.connectionId, cur.shellId);
+        scheduleRemoteCommandSync(text, cur.connectionId, cur.shellId);
       }
       const trimmed = text.trim();
       if (trimmed && cur.sessionId && text.includes("\n") && !trimmed.includes("\n")) {

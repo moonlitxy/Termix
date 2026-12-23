@@ -28,6 +28,15 @@ const PROMPT_COLOR = "\u001b[38;2;140;233;154m";
 const PROMPT_SYMBOL_COLOR = "\u001b[38;2;121;192;255m";
 const PROMPT_SYMBOL = /([#$])(\s?)$/;
 
+const PROMPT_RE = new RegExp(
+  `${BOUNDARY}(${IGNORABLE})([ \\t]*(?:${PROMPT_PATTERNS.join("|")}))`
+);
+
+/** 是否包含常见 shell 提示符；用于判断终端命令是否已经结束。 */
+export function containsShellPrompt(data: string): boolean {
+  return PROMPT_RE.test(data);
+}
+
 export function highlightPrompt(data: string): string {
   return data.replace(
     new RegExp(

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
-import { useApp, joinPath } from "../store/app";
+import { useApp, dirname, joinPath } from "../store/app";
 import { ipc, onTransferProgress, HISTORY_CHANGED_EVENT } from "../lib/ipc";
 import { sftpContextMenu, type SftpMenuItem } from "../lib/sftpMenu";
 import { terminalRegistry } from "../lib/terminalRegistry";
@@ -17,7 +17,7 @@ import {
   sortHistoryDesc,
 } from "../lib/history";
 import { filterQuickSnippets } from "../lib/quickSnippets";
-import { scheduleRemoteCwdSync } from "../lib/shellCommand";
+import { scheduleRemoteCommandSync } from "../lib/shellCommand";
 import { selectWorkspaceTargetTab } from "../lib/workspaceTarget";
 import { useT } from "../lib/i18n";
 import {
@@ -503,11 +503,9 @@ export function SftpView() {
           releaseStagedSlot(stageId);
         }
       }
-      if (e.status === "completed") {
-        if (e.direction === "upload") {
-          useApp.getState().invalidateRemoteCache();
-          void useApp.getState().loadRemote();
-        }
+      if (e.status === "completed" && e.direction === "upload") {
+        const directory = e.remotePath ? dirname(e.remotePath) : undefined;
+        void useApp.getState().refreshRemote(e.connectionId, directory);
       }
     })
       .then((u) => {
@@ -656,7 +654,7 @@ export function SftpView() {
     try {
       if (!target.hidden) useApp.getState().setActiveTab(target.id);
       await ipc.terminalWrite(target.connectionId, target.shellId, command + "\n");
-      scheduleRemoteCwdSync(command, target.connectionId, target.shellId);
+      scheduleRemoteCommandSync(command, target.connectionId, target.shellId);
       // 快捷命令同样写入历史，与终端直接输入/底部输入框保持同一份历史
       if (target.sessionId) {
         await ipc.historyAdd(target.sessionId, command);
@@ -951,8 +949,7 @@ export function SftpView() {
       }
     }
     const st = useApp.getState();
-    st.invalidateRemoteCache();
-    await st.loadRemote();
+    await st.refreshRemote();
     clearSelection();
     if (failures.length > 0) {
       toast.error(
@@ -983,8 +980,7 @@ export function SftpView() {
     if (now - lastRefreshAt.current < 600) return;
     lastRefreshAt.current = now;
     const st = useApp.getState();
-    st.invalidateRemoteCache();
-    void st.loadRemote();
+    void st.refreshRemote();
   };
 
   const uploadLocalPath = async (path: string, isDir: boolean) => {
@@ -1083,8 +1079,7 @@ export function SftpView() {
         st.sftpContext.connectionId,
         joinPath(st.remotePath, name.trim())
       );
-      st.invalidateRemoteCache();
-      void st.loadRemote();
+      void st.refreshRemote();
       toast.success(tr("sftp.dirCreated"));
     } catch (e) {
       toast.error(String(e));
@@ -1104,8 +1099,7 @@ export function SftpView() {
       } else {
         await ipc.sftpCreateFile(st.sftpContext.connectionId, target);
       }
-      st.invalidateRemoteCache();
-      await st.loadRemote();
+      await st.refreshRemote();
       const name = await promptDialog({
         title: kind === "dir" ? tr("sftp.folderName") : tr("sftp.fileName"),
         defaultValue: defaultName,
@@ -1115,8 +1109,7 @@ export function SftpView() {
         const newPath = joinPath(st.remotePath, name.trim());
         try {
           await ipc.sftpRename(st.sftpContext.connectionId, target, newPath);
-          st.invalidateRemoteCache();
-          void st.loadRemote();
+          void st.refreshRemote();
           toast.success(kind === "dir" ? tr("sftp.dirCreated") : tr("sftp.fileCreated"));
         } catch (e) {
           toast.error(tr("sftp.renameFailed", { e: String(e) }));
@@ -1143,8 +1136,7 @@ export function SftpView() {
     if (!confirmed) return;
     try {
       await ipc.sftpRemove(st.sftpContext.connectionId, item.path, item.isDir);
-      st.invalidateRemoteCache();
-      void st.loadRemote();
+      void st.refreshRemote();
       toast.success(tr("sftp.deleted"));
     } catch (e) {
       toast.error(String(e));
@@ -1163,8 +1155,7 @@ export function SftpView() {
     const newPath = joinPath(item.path.replace(/\/[^/]+$/, ""), name);
     try {
       await ipc.sftpRename(st.sftpContext.connectionId, item.path, newPath);
-      st.invalidateRemoteCache();
-      void st.loadRemote();
+      void st.refreshRemote();
       toast.success(tr("sftp.renamed"));
     } catch (e) {
       toast.error(String(e));
@@ -1334,8 +1325,7 @@ export function SftpView() {
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 useApp.setState({ remotePath: remoteDraft });
-                useApp.getState().invalidateRemoteCache();
-                void useApp.getState().loadRemote();
+                void useApp.getState().refreshRemote();
               }
             }}
             spellCheck={false}

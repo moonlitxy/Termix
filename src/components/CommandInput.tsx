@@ -12,7 +12,7 @@ import {
   filterQuickSnippets,
   findSnippetByCommand,
 } from "../lib/quickSnippets";
-import { scheduleRemoteCwdSync } from "../lib/shellCommand";
+import { scheduleRemoteCommandSync } from "../lib/shellCommand";
 import { terminalRegistry } from "../lib/terminalRegistry";
 import { selectWorkspaceTargetTab } from "../lib/workspaceTarget";
 import { toast } from "../store/feedback";
@@ -72,7 +72,7 @@ export function CommandInput() {
     const connectionId = target?.connectionId;
     const shellId = target?.shellId;
     if (connectionId && shellId) {
-      scheduleRemoteCwdSync(command, connectionId, shellId);
+      scheduleRemoteCommandSync(command, connectionId, shellId);
     }
     setValue("");
     setHistIdx(-1);

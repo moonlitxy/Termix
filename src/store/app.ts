@@ -125,7 +125,7 @@ interface AppState {
   setTransfers: (list: TransferTask[]) => void;
   upsertTransfer: (e: TransferProgressEvent) => void;
   setSftpContext: (sessionId: string, connectionId: string | null) => Promise<void>;
-  loadRemote: () => Promise<void>;
+  loadRemote: (force?: boolean) => Promise<void>;
   openRemoteDir: (item: SftpItem) => Promise<void>;
   upRemote: () => Promise<void>;
   syncRemoteCwd: (
@@ -134,8 +134,8 @@ interface AppState {
     shellId: string
   ) => Promise<void>;
   selectRemote: (item: SftpItem | null) => void;
-  /** 目录变更（新建/重命名/删除/上传完成）后使缓存失效，下次加载强制重新请求 */
-  invalidateRemoteCache: () => void;
+  /** 目录内容可能已变化时强制重载；可限定连接/目录，避免误刷其它面板 */
+  refreshRemote: (connectionId?: string, directory?: string) => Promise<void>;
   /** 切换 SFTP 面板收起/展开状态 */
   toggleSftpCollapsed: () => void;
   setSftpPanelPosition: (position: SftpPanelPosition) => void;
@@ -166,6 +166,8 @@ const REMOTE_CACHE_TTL = 5000;
 const REMOTE_CACHE_MAX = 12;
 /** 远程目录加载 in-flight 集合（key: connectionId|path），防止同路径并发重复请求 */
 const inflightRemote = new Set<string>();
+/** 强制刷新遇到同路径请求在途时记下 key，等当前请求结束后再补一次加载 */
+const pendingRemoteRefresh = new Set<string>();
 /** 后台补充目录大小/属主信息的 in-flight 集合（key: connectionId|path） */
 const inflightEnrich = new Set<string>();
 /** 已删除任务 id：抑制清空/删除后迟到的终止事件，避免行重新出现 */
@@ -393,7 +395,7 @@ export const useApp = create<AppState>((set, get) => ({
     });
     await get().loadRemote();
   },
-  loadRemote: async () => {
+  loadRemote: async (force = false) => {
     const { sftpContext, remotePath } = get();
     if (!sftpContext) {
       set({ remoteItems: [], remoteLoading: false, remoteError: null });
@@ -429,19 +431,21 @@ export const useApp = create<AppState>((set, get) => ({
     };
     // 短 TTL 缓存命中：复用上次结果，避免进入/切换目录时重复发起 SFTP 请求
     const cached = get().remoteCache[key];
-    if (cached && Date.now() - cached.ts < REMOTE_CACHE_TTL) {
+    if (!force && cached && Date.now() - cached.ts < REMOTE_CACHE_TTL) {
       set({ remoteItems: cached.items, remoteLoading: false, remoteError: null });
       startEnrich();
       return;
     }
     // 并发保护：同一路径已有请求在途时不再重复发起
-    if (inflightRemote.has(key)) return;
+    if (inflightRemote.has(key)) {
+      if (force) pendingRemoteRefresh.add(key);
+      return;
+    }
     inflightRemote.add(key);
     // 发起新加载时清空上次错误，避免切换目录后残留旧错误提示
     set({ remoteLoading: true, remoteError: null });
     try {
       const items = await ipc.sftpList(sftpContext.connectionId, remotePath);
-      inflightRemote.delete(key);
       set((s) => {
         const remoteCache = setBoundedTimestampCache<RemoteCacheValue>(
           s.remoteCache,
@@ -457,7 +461,6 @@ export const useApp = create<AppState>((set, get) => ({
       });
       startEnrich();
     } catch (e) {
-      inflightRemote.delete(key);
       console.warn("loadRemote:", e);
       const isCurrent = () => {
         const current = get();
@@ -482,7 +485,35 @@ export const useApp = create<AppState>((set, get) => ({
       if (isCurrent()) {
         set({ remoteItems: [], remoteLoading: false, remoteError: String(e) });
       }
+    } finally {
+      inflightRemote.delete(key);
+      if (pendingRemoteRefresh.delete(key)) {
+        void get().loadRemote(true);
+      }
     }
+  },
+  refreshRemote: async (connectionId, directory) => {
+    const current = get();
+    if (!current.sftpContext) return;
+    if (
+      connectionId &&
+      current.sftpContext.connectionId !== connectionId
+    ) {
+      return;
+    }
+    if (
+      directory &&
+      normalizeRemotePath(directory) !== normalizeRemotePath(current.remotePath)
+    ) {
+      return;
+    }
+    const key = `${current.sftpContext.connectionId}|${current.remotePath}`;
+    set((s) => {
+      const remoteCache = { ...s.remoteCache };
+      delete remoteCache[key];
+      return { remoteCache };
+    });
+    await get().loadRemote(true);
   },
   openRemoteDir: async (item) => {
     if (!item.isDir) return;
@@ -585,7 +616,6 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
   selectRemote: (item) => set({ remoteSelected: item }),
-  invalidateRemoteCache: () => set({ remoteCache: {} }),
   toggleSftpCollapsed: () =>
     set((s) => {
       const next = !s.sftpCollapsed;

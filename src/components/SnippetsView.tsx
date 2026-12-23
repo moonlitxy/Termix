@@ -6,7 +6,7 @@ import { applyVariables, buildVarDefs, type VarDef } from "../lib/variables";
 import { confirmDialog, toast } from "../store/feedback";
 import { useFocusTrap } from "../lib/focusTrap";
 import { useT } from "../lib/i18n";
-import { scheduleRemoteCwdSync } from "../lib/shellCommand";
+import { scheduleRemoteCommandSync } from "../lib/shellCommand";
 import { terminalRegistry } from "../lib/terminalRegistry";
 import { selectWorkspaceTargetTab } from "../lib/workspaceTarget";
 import {
@@ -111,7 +111,7 @@ export function SnippetsView() {
     }
     try {
       await ipc.terminalWrite(tab.connectionId, tab.shellId, command + "\n");
-      scheduleRemoteCwdSync(command, tab.connectionId, tab.shellId);
+      scheduleRemoteCommandSync(command, tab.connectionId, tab.shellId);
     } catch (e) {
       toast.error(String(e));
     }

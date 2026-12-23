@@ -419,7 +419,7 @@ export function TransferWindow() {
       activity: "sftp",
       remotePath: location,
     });
-    void useApp.getState().loadRemote();
+    void useApp.getState().refreshRemote();
   };
 
   const togglePause = async (task: TransferTask) => {

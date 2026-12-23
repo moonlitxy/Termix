@@ -186,7 +186,7 @@ export function RightPanel({ transfersOnly = false }: { transfersOnly?: boolean 
       activity: "sftp",
       remotePath: location,
     });
-    void useApp.getState().loadRemote();
+    void useApp.getState().refreshRemote();
   };
 
   // ---- 指标数据统一来自共享监控数据源（与「监控」模块同一份，单一轮询） ----

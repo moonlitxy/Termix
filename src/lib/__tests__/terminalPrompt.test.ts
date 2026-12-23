@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { highlightPrompt } from "../terminalPrompt";
+import { containsShellPrompt, highlightPrompt } from "../terminalPrompt";
 
 const GREEN = "\u001b[38;2;140;233;154m";
 const SYMBOL = "\u001b[38;2;121;192;255m";
@@ -56,6 +56,23 @@ describe("highlightPrompt", () => {
   it("普通输出不会被着色", () => {
     expect(highlightPrompt("total 12\r\ndrwxr-xr-x  3 root root\r\n")).toBe(
       "total 12\r\ndrwxr-xr-x  3 root root\r\n"
+    );
+  });
+});
+
+describe("containsShellPrompt", () => {
+  it("识别命令结束后的常见提示符", () => {
+    expect(containsShellPrompt("total 12\r\n[root@host ~]# ")).toBe(true);
+    expect(containsShellPrompt("\r\u001b[K[dev@web /srv/app]$ ")).toBe(true);
+    expect(containsShellPrompt("user@host:~$ ")).toBe(true);
+  });
+
+  it("普通命令输出不误判为提示符", () => {
+    expect(containsShellPrompt("uploaded app.tar.gz\r\n100% 2.4MB/s")).toBe(
+      false
+    );
+    expect(containsShellPrompt("total 12\r\ndrwxr-xr-x  3 root root\r\n")).toBe(
+      false
     );
   });
 });
