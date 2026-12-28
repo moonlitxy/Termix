@@ -1363,6 +1363,9 @@ fn build_claude_command(
     if let Some(model) = selected_model_from_env() {
         command.arg("--model").arg(model);
     }
+    if let Some(effort) = selected_reasoning_effort_from_env() {
+        command.arg("--effort").arg(effort);
+    }
     command.arg("--disallowedTools").arg(
         "Bash,PowerShell,Edit,Write,NotebookEdit,WebFetch,WebSearch,Read,Glob,Grep,Task,Agent",
     );
@@ -1420,6 +1423,12 @@ fn selected_model_from_env() -> Option<String> {
     env::var("TERMIX_SELECTED_MODEL")
         .ok()
         .and_then(|value| sanitize_selected_model(&value))
+}
+
+fn selected_reasoning_effort_from_env() -> Option<String> {
+    let raw = env::var("TERMIX_REASONING_EFFORT").ok()?;
+    let value = raw.trim().to_ascii_lowercase();
+    matches!(value.as_str(), "low" | "medium" | "high" | "xhigh" | "max").then_some(value)
 }
 
 fn terminate_process_tree(pid: u32, force: bool) {

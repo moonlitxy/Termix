@@ -44,6 +44,7 @@ fn push_option_with_context(
     if id.is_empty() || id.len() > 200 {
         return;
     }
+    let context_window = context_window.or_else(|| context_window_from_id(id));
     if let Some(existing) = out.iter_mut().find(|item| item.id == id) {
         if existing.context_window.is_none() {
             existing.context_window = context_window;
@@ -60,6 +61,25 @@ fn push_option_with_context(
         },
         context_window,
     });
+}
+
+pub(crate) fn context_window_from_id(id: &str) -> Option<u64> {
+    let lower = id.to_ascii_lowercase();
+    let start = lower.rfind('[')?;
+    let end = lower[start..].find(']')? + start;
+    let suffix = &lower[start + 1..end];
+    let (number, unit) = if let Some(number) = suffix.strip_suffix('m') {
+        (number, 1_000_000_u64)
+    } else if let Some(number) = suffix.strip_suffix('k') {
+        (number, 1_000_u64)
+    } else {
+        return None;
+    };
+    let value = number.parse::<u64>().ok()?;
+    if value == 0 {
+        return None;
+    }
+    value.checked_mul(unit)
 }
 
 fn value_context_window(value: &Value) -> Option<u64> {
@@ -647,6 +667,16 @@ mod tests {
         assert!(!models.iter().any(|m| m.id.contains("magpie-")));
         assert!(!models.iter().any(|m| m.id == "workbuddy-ai/auto"));
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn infers_context_window_from_model_id_suffix() {
+        assert_eq!(
+            context_window_from_id("opencode-go/deepseek-v4.1-flash[1m]"),
+            Some(1_000_000)
+        );
+        assert_eq!(context_window_from_id("provider/model[200k]"), Some(200_000));
+        assert_eq!(context_window_from_id("provider/model"), None);
     }
 
     #[test]

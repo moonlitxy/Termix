@@ -292,6 +292,7 @@ export interface AgentSessionStartInput {
   harnessId: string;
   mode: AgentMode;
   modelId?: string;
+  reasoningEffort?: string;
 }
 
 export interface AgentSessionInfo {

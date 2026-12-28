@@ -36,6 +36,7 @@ pub struct DirectApiConfig {
     pub model: String,
     pub models: Vec<String>,
     pub api_key: String,
+    pub reasoning_effort: Option<String>,
 }
 
 impl DirectApiConfig {
@@ -160,6 +161,7 @@ pub fn load_raw_config(db: &Db) -> DirectApiConfig {
         model,
         models,
         api_key,
+        reasoning_effort: None,
     }
 }
 
@@ -239,6 +241,7 @@ pub fn load_config(db: &Db) -> Result<DirectApiConfig, String> {
         model: config.model.trim().to_string(),
         models: normalize_models(&config.model, &config.models),
         api_key: config.api_key,
+        reasoning_effort: config.reasoning_effort,
     })
 }
 
@@ -325,7 +328,8 @@ fn parse_remote_models(value: &Value) -> Vec<HarnessModelOption> {
         ]
         .iter()
         .find_map(|key| item.get(*key).and_then(Value::as_u64))
-        .filter(|limit| *limit > 0);
+        .filter(|limit| *limit > 0)
+        .or_else(|| super::model_sources::context_window_from_id(id));
         out.push(HarnessModelOption {
             id: id.to_string(),
             name: name.to_string(),
@@ -905,6 +909,9 @@ async fn call_openai_stream(
         "messages": messages,
         "stream": true,
     });
+    if let Some(effort) = inner.config.reasoning_effort.as_deref() {
+        body["reasoning_effort"] = json!(effort);
+    }
     if !tools.is_empty() {
         body["tools"] = json!(tools
             .iter()
@@ -1044,6 +1051,20 @@ async fn call_anthropic_stream(
         "messages": api_messages,
         "stream": true,
     });
+    if let Some(effort) = inner.config.reasoning_effort.as_deref() {
+        let budget_tokens = match effort {
+            "low" => 1024,
+            "high" => 8192,
+            "xhigh" => 12_000,
+            "max" => 16_000,
+            _ => 4096,
+        };
+        body["max_tokens"] = json!(budget_tokens + 2048);
+        body["thinking"] = json!({
+            "type": "enabled",
+            "budget_tokens": budget_tokens,
+        });
+    }
     if let Some(system) = system {
         body["system"] = json!(system);
     }
@@ -1415,6 +1436,7 @@ mod tests {
                 model: "test-model".into(),
                 models: vec!["test-model".into()],
                 api_key: "sk-test".into(),
+                reasoning_effort: None,
             },
             None,
         )
@@ -1475,6 +1497,7 @@ mod tests {
                 model: "claude-test".into(),
                 models: vec!["claude-test".into()],
                 api_key: "sk-ant-test".into(),
+                reasoning_effort: None,
             },
             None,
         )
@@ -1612,6 +1635,7 @@ mod tests {
             model: "local-default".into(),
             models: vec!["gpt-5".into(), "extra".into()],
             api_key: String::new(),
+            reasoning_effort: None,
         }
         .model_options();
         let merged = merge_remote_models(remote, fallback);

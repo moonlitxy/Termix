@@ -38,6 +38,10 @@ import {
   formatTokenCount,
 } from "../lib/agentMetrics";
 import {
+  compactMessagesToWindow,
+  estimateMessagesTokens,
+} from "../lib/contextWindow";
+import {
   buildAgentHistorySaveInput,
   historyRecordToUi,
   historySnapshotKey,
@@ -61,6 +65,11 @@ import type {
 } from "../types";
 
 const AGENT_MODELS_KEY = "termix.agentModelByHarness";
+const AGENT_EFFORTS_KEY = "termix.agentEffortByHarness";
+const DEFAULT_REASONING_EFFORT = "medium";
+const REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
 function loadAgentModelSelections(): Record<string, string> {
   try {
@@ -85,6 +94,37 @@ function loadAgentModelSelections(): Record<string, string> {
 function saveAgentModelSelections(map: Record<string, string>): void {
   try {
     localStorage.setItem(AGENT_MODELS_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore quota/private mode */
+  }
+}
+
+function loadAgentEfforts(): Record<string, ReasoningEffort> {
+  try {
+    const raw = localStorage.getItem(AGENT_EFFORTS_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const result: Record<string, ReasoningEffort> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (
+        typeof value === "string" &&
+        (REASONING_EFFORTS as readonly string[]).includes(value)
+      ) {
+        result[key] = value as ReasoningEffort;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function saveAgentEfforts(map: Record<string, ReasoningEffort>): void {
+  try {
+    localStorage.setItem(AGENT_EFFORTS_KEY, JSON.stringify(map));
   } catch {
     /* ignore quota/private mode */
   }
@@ -129,6 +169,33 @@ function harnessDisplayName(
   return item.installed
     ? item.name
     : `${item.name} · ${t("agent.notInstalled")}`;
+}
+
+function displayModelName(name: string): string {
+  const raw = name.trim();
+  const separator = raw.lastIndexOf(" · ");
+  return separator > 0 ? raw.slice(0, separator).trim() : raw;
+}
+
+function modelOptionDisplay(
+  item: HarnessModelOption
+): { label: string; hint?: string } {
+  const rawName = (item.name || item.id).trim();
+  const separator = rawName.lastIndexOf(" · ");
+  const providerFromName =
+    separator > 0 ? rawName.slice(separator + 3).trim() : "";
+  const nameWithoutProvider =
+    separator > 0 ? rawName.slice(0, separator).trim() : rawName;
+  const slash = item.id.lastIndexOf("/");
+  const providerFromId = slash > 0 ? item.id.slice(0, slash) : "";
+  const label =
+    nameWithoutProvider === item.id && slash > 0
+      ? item.id.slice(slash + 1)
+      : nameWithoutProvider;
+  const hint =
+    providerFromName ||
+    (providerFromId && providerFromId !== label ? providerFromId : "");
+  return { label, ...(hint ? { hint } : {}) };
 }
 
 interface UiMessage {
@@ -578,6 +645,9 @@ function AgentPanelTab({
   const [selectedModels, setSelectedModels] = useState<Record<string, string>>(
     loadAgentModelSelections
   );
+  const [selectedEfforts, setSelectedEfforts] = useState<
+    Record<string, ReasoningEffort>
+  >(loadAgentEfforts);
   const mode = "agent" as const;
 
   const [messages, setMessages] = useState<UiMessage[]>([]);
@@ -672,6 +742,8 @@ function AgentPanelTab({
     return fallback ?? preferred ?? allHarnesses[0] ?? null;
   }, [allHarnesses, selectedHarnessId]);
   const activeHarnessId = selectedHarness?.id ?? "";
+  const selectedEffort =
+    selectedEfforts[activeHarnessId] ?? DEFAULT_REASONING_EFFORT;
   const currentModelChoice = selectedModels[activeHarnessId] ?? "";
   const modelOptions = useMemo<HarnessModelOption[]>(() => {
     if (!selectedHarness) return [];
@@ -738,6 +810,40 @@ function AgentPanelTab({
   const contextLimitLabel = contextWindow
     ? formatTokenCount(contextWindow)
     : "";
+  const hasContextUsage =
+    contextWindow !== undefined ||
+    contextUsedTokens > 0 ||
+    selectableModels.length > 0;
+  const preparePromptHistory = (text: string): AgentPromptMessage[] => {
+    const history: AgentPromptMessage[] = messages
+      .filter(
+        (item) =>
+          !item.pending && item.content.trim() && item.role !== undefined
+      )
+      .map((item) => ({ role: item.role, content: item.content }));
+    history.push({ role: "user", content: text });
+    if (!contextWindow) {
+      return history.slice(-19);
+    }
+    const compacted = compactMessagesToWindow(
+      history,
+      contextWindow,
+      usage ? usage.inputTokens + usage.outputTokens : undefined
+    );
+    if (compacted.removed > 0) {
+      setUsage({
+        inputTokens: compacted.estimatedTokens,
+        outputTokens: 0,
+      });
+      toast.warning(
+        tRef.current("agent.contextCompacted", {
+          n: compacted.removed,
+          limit: formatTokenCount(contextWindow),
+        })
+      );
+    }
+    return compacted.messages;
+  };
   const canUseHarness = !!(
     selectedHarness &&
     selectedHarness.installed &&
@@ -1468,7 +1574,14 @@ function AgentPanelTab({
       setMessages(ui.messages);
       setToolCalls(ui.toolCalls);
       setApprovals([]);
-      setUsage(null);
+      setUsage(
+        ui.messages.length > 0
+          ? {
+              inputTokens: estimateMessagesTokens(ui.messages),
+              outputTokens: 0,
+            }
+          : null
+      );
       setModelInfo(null);
       lastPromptRef.current = null;
       setError("");
@@ -1624,6 +1737,7 @@ function AgentPanelTab({
         selectedModels[selectedHarness.id]?.trim() ||
         modelSelectValue ||
         undefined,
+      reasoningEffort: selectedEffort,
     });
     if (generation !== sessionGenerationRef.current) {
       void ipc.agentSessionClose(info.sessionId).catch(() => {});
@@ -1649,14 +1763,7 @@ function AgentPanelTab({
     }
     const startedAt = monotonicNow();
     clearIdleTimer();
-    const history: AgentPromptMessage[] = messages
-      .filter(
-        (item) =>
-          !item.pending && item.content.trim() && item.role !== undefined
-      )
-      .slice(-19)
-      .map((item) => ({ role: item.role, content: item.content }));
-    history.push({ role: "user", content: text });
+    const history = preparePromptHistory(text);
 
     setBusy(true);
     setError("");
@@ -1671,7 +1778,6 @@ function AgentPanelTab({
       })),
     ]);
     setApprovals([]);
-    setUsage(null);
     setModelInfo(null);
     setSessionStatus("running");
 
@@ -1703,6 +1809,7 @@ function AgentPanelTab({
                 selectedModels[selectedHarness.id]?.trim() ||
                 modelSelectValue ||
                 undefined,
+              reasoningEffort: selectedEffort,
             });
             if (generation !== sessionGenerationRef.current) {
               void ipc.agentSessionClose(info.sessionId).catch(() => {});
@@ -1804,14 +1911,7 @@ function AgentPanelTab({
     try {
       const session = await ensureSession();
       if (generation !== sessionGenerationRef.current) return;
-      const history: AgentPromptMessage[] = messages
-        .filter(
-          (item) =>
-            !item.pending && item.content.trim() && item.role !== undefined
-        )
-        .slice(-19)
-        .map((item) => ({ role: item.role, content: item.content }));
-      history.push({ role: "user", content: text });
+      const history = preparePromptHistory(text);
 
       const turnId = createTurnId();
       turnStartedAtRef.current.set(turnId, startedAt);
@@ -1834,7 +1934,6 @@ function AgentPanelTab({
         },
       ]);
       setApprovals([]);
-      setUsage(null);
       setSessionStatus("running");
       const result = await ipc.agentPrompt({
         sessionId: session.sessionId,
@@ -2063,6 +2162,14 @@ function AgentPanelTab({
     });
   };
 
+  const persistEffort = (harnessId: string, value: ReasoningEffort) => {
+    setSelectedEfforts((prev) => {
+      const next = { ...prev, [harnessId]: value };
+      saveAgentEfforts(next);
+      return next;
+    });
+  };
+
   const chooseModel = (modelId: string) => {
     const harnessId = selectedHarness?.id;
     if (!harnessId) return;
@@ -2075,6 +2182,26 @@ function AgentPanelTab({
       !busy &&
       value !== (sessionModelIds[harnessId] ?? "")
     ) {
+      flushPendingHistory();
+      activeHistoryIdRef.current = null;
+      lastSavedHistoryRef.current = "";
+      void closeCurrentSession(false);
+    }
+  };
+
+  const chooseEffort = (effortId: string) => {
+    const harnessId = selectedHarness?.id;
+    if (
+      !harnessId ||
+      !(REASONING_EFFORTS as readonly string[]).includes(effortId) ||
+      effortId === selectedEffort
+    ) {
+      return;
+    }
+    const value = effortId as ReasoningEffort;
+    persistEffort(harnessId, value);
+    const session = sessionRef.current;
+    if (session && session.harnessId === harnessId && !busy) {
       flushPendingHistory();
       activeHistoryIdRef.current = null;
       lastSavedHistoryRef.current = "";
@@ -2315,13 +2442,20 @@ function AgentPanelTab({
       </div>
 
       <div className="agent-panel__meta">
-        <span
-          className="agent-server-badge"
+        <AgentDropdown
+          className="agent-server-select"
+          ariaLabel={t("agent.server")}
+          icon="terminal"
+          value={selectedConnectionId ?? ""}
+          options={connectedTabs.map((item) => ({
+            value: item.connectionId,
+            label: item.title,
+          }))}
+          placeholder={t("agent.unknownServer")}
           title={selectedServerLabel}
-        >
-          <Icon name="terminal" size={12} />
-          <span>{selectedServerLabel}</span>
-        </span>
+          disabled={busy}
+          onChange={chooseConnection}
+        />
         {selectedHarness && (
           <span className="agent-harness-meta" title={selectedHarness.license}>
             {selectedHarness.harnessName}
@@ -2333,7 +2467,7 @@ function AgentPanelTab({
             title={`${t("agent.model")}: ${modelInfo}`}
           >
             <Icon name="sparkles" size={11} />
-            <span>{modelInfo}</span>
+            <span>{displayModelName(modelInfo)}</span>
           </span>
         )}
       </div>
@@ -2679,11 +2813,7 @@ function AgentPanelTab({
                   value={modelSelectValue}
                   options={selectableModels.map((item) => ({
                     value: item.id,
-                    label: item.name || item.id,
-                    hint:
-                      item.name && item.name !== item.id
-                        ? item.id
-                        : undefined,
+                    ...modelOptionDisplay(item),
                   }))}
                   placeholder={
                     modelsLoading
@@ -2726,17 +2856,19 @@ function AgentPanelTab({
               </div>
 
               <AgentDropdown
-                ariaLabel={t("agent.server")}
-                icon="terminal"
-                value={selectedConnectionId ?? ""}
-                options={connectedTabs.map((item) => ({
-                  value: item.connectionId,
-                  label: item.title,
+                className="agent-effort-select"
+                ariaLabel={t("agent.reasoningEffort")}
+                icon="sparkles"
+                value={selectedEffort}
+                options={REASONING_EFFORTS.map((effort) => ({
+                  value: effort,
+                  label: t(`agent.effort.${effort}`),
                 }))}
-                placeholder={t("agent.unknownServer")}
-                disabled={busy || isParallel}
-                onChange={chooseConnection}
+                title={t("agent.reasoningEffort")}
+                disabled={busy || !selectedHarness}
+                onChange={chooseEffort}
               />
+
             </div>
 
             {connectedTabs.length > 1 && (
@@ -2788,7 +2920,7 @@ function AgentPanelTab({
 
             <div className="agent-composer__footer">
               <span className="agent-composer__hint">{t("agent.hint")}</span>
-              {contextUsedTokens > 0 && (
+              {hasContextUsage && (
                 <span className="agent-composer__context">
                   {contextPercent !== null && (
                     <span className="agent-context-meter" aria-hidden="true">

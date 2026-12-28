@@ -78,6 +78,7 @@
 - 支持多服务器并行巡检：可多选已连接服务器并发下发同一问题并按服务器标注结果；空闲超时可在设置中配置（默认 30 分钟，0 关闭）
 - 单轮超过 60 秒没有任何事件时自动取消并终止 Harness（可用 `TERMIX_HARNESS_TURN_IDLE_TIMEOUT_SECS` 调整）；Termix Protocol 插件每 15 秒发送 `host/ping` 心跳
 - 支持选择模型：ACP 从 `configOptions` 动态读取并可切换；直接 API 使用设置页配置的模型列表；Claude Code / OpenCode / Codex 适配器通过 `TERMIX_SELECTED_MODEL` 透传所选模型；设置页支持检查并安装底层 Harness 更新（检查与下载均遵循代理/镜像设置）
+- 支持按 Harness 选择模型思考强度（低 / 中 / 高 / 超高 / 最大），默认中；Claude Code、Codex、Pi、OpenCode 与直接 API 会透传对应参数
 - 支持按 Harness 自定义提示词（设置 → Agent → 自定义提示词），保存在本机 SQLite；直接 API 作为 system prompt，其他 Harness 注入到每轮请求中
 - 写操作需审批：`restart_service` 使用固定命令模板与严格服务名校验，每次调用经审批 UI 确认（支持本次会话复用同一工具授权；超时/拒绝 fail-closed）并写入 SQLite 审计日志
 - 版本索引支持 Ed25519 签名校验（`TERMIX_HARNESS_PUBLIC_KEY` 注入公钥，签名无效 fail-closed；缺失签名仅在开发占位公钥下兼容，注入真实公钥后也 fail-closed）；发布可用 `node scripts/sign-harness-index.mjs --generate <key.pem>` 生成密钥、再以 `<versions.json> --key <key.pem>` 生成 `.sig`

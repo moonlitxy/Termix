@@ -770,6 +770,9 @@ fn build_pi_command(harness: &HarnessSelection, workspace_dir: &Path, agent_dir:
     if let Some(model) = selected_model_from_env() {
         command.args(["--model", &model]);
     }
+    if let Some(effort) = selected_reasoning_effort_from_env() {
+        command.args(["--thinking", &effort]);
+    }
     command.current_dir(workspace_dir);
     command.stdin(Stdio::piped());
     command.stdout(Stdio::piped());
@@ -840,6 +843,12 @@ fn selected_model_from_env() -> Option<String> {
     env::var("TERMIX_SELECTED_MODEL")
         .ok()
         .and_then(|value| sanitize_selected_model(&value))
+}
+
+fn selected_reasoning_effort_from_env() -> Option<String> {
+    let raw = env::var("TERMIX_REASONING_EFFORT").ok()?;
+    let value = raw.trim().to_ascii_lowercase();
+    matches!(value.as_str(), "low" | "medium" | "high" | "xhigh" | "max").then_some(value)
 }
 
 fn write_pi_mcp_config(

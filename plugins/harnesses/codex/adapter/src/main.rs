@@ -1461,6 +1461,9 @@ fn prepare_codex_home(
         }
         link_auth_file(real, &isolated);
     }
+    if let Some(effort) = selected_reasoning_effort_from_env() {
+        config.push_str(&format!("model_reasoning_effort = {effort:?}\n"));
+    }
     if let Some(mcp) = mcp {
         let server_name = if mcp.server_name.trim().is_empty() {
             "termix"
@@ -1576,6 +1579,12 @@ fn selected_model_from_env() -> Option<String> {
         return None;
     }
     Some(trimmed.to_string())
+}
+
+fn selected_reasoning_effort_from_env() -> Option<String> {
+    let raw = env::var("TERMIX_REASONING_EFFORT").ok()?;
+    let value = raw.trim().to_ascii_lowercase();
+    matches!(value.as_str(), "low" | "medium" | "high" | "xhigh" | "max").then_some(value)
 }
 
 fn simple_toml_value(value: &str) -> bool {

@@ -2501,7 +2501,7 @@
 
 /* ---------- agent model picker ---------- */
 .agent-model-picker {
-  flex: 1 1 128px;
+  flex: 1 1 0;
   min-width: 0;
   display: inline-flex;
   align-items: center;

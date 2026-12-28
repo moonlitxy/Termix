@@ -7362,6 +7362,25 @@ button:focus-visible,
   color: var(--text-tertiary);
 }
 
+.agent-panel__meta .agent-server-select {
+  flex: 0 1 auto;
+  height: 22px;
+  max-width: 180px;
+  padding: 0 20px 0 6px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+}
+
+.agent-panel__meta .agent-server-select:hover:not(:disabled) {
+  border-color: var(--border-neutral-l1);
+  background: var(--bg-overlay-l1);
+}
+
+.agent-panel__meta .agent-server-select .agent-dropdown__value {
+  font-size: 10px;
+}
+
 .agent-server-badge {
   min-width: 0;
   display: inline-flex;
@@ -8113,12 +8132,17 @@ button:focus-visible,
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .agent-composer__toolbar > .agent-inline-select {
   flex: 0 1 auto;
-  max-width: 112px;
+  max-width: 160px;
+}
+
+.agent-composer__toolbar > .agent-effort-select {
+  flex: 0 0 auto;
+  max-width: 80px;
 }
 
 .agent-mode-switch {
@@ -8535,7 +8559,7 @@ button:focus-visible,
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--bg-brand);
+  background: var(--status-success-default);
   transition: width var(--motion-duration-fast) var(--motion-ease-standard);
 }
 

@@ -764,10 +764,23 @@ fn build_opencode_command(
 }
 
 fn opencode_args(prompt: &str) -> Vec<String> {
-    opencode_args_with_model(prompt, selected_model_from_env().as_deref())
+    opencode_args_with_model_and_effort(
+        prompt,
+        selected_model_from_env().as_deref(),
+        selected_reasoning_effort_from_env().as_deref(),
+    )
 }
 
+#[cfg(test)]
 fn opencode_args_with_model(prompt: &str, model: Option<&str>) -> Vec<String> {
+    opencode_args_with_model_and_effort(prompt, model, None)
+}
+
+fn opencode_args_with_model_and_effort(
+    prompt: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Vec<String> {
     let prompt = if prompt.starts_with('-') {
         format!("\n{prompt}")
     } else {
@@ -779,7 +792,13 @@ fn opencode_args_with_model(prompt: &str, model: Option<&str>) -> Vec<String> {
         "json".to_string(),
         "--standalone".to_string(),
     ];
-    if let Some(model) = model.and_then(sanitize_selected_model) {
+    if let Some(mut model) = model.and_then(sanitize_selected_model) {
+        if let Some(effort) = effort.and_then(sanitize_reasoning_effort) {
+            if !model.contains('#') {
+                model.push('#');
+                model.push_str(&effort);
+            }
+        }
         args.push("--model".to_string());
         args.push(model);
     }
@@ -805,6 +824,17 @@ fn selected_model_from_env() -> Option<String> {
     env::var("TERMIX_SELECTED_MODEL")
         .ok()
         .and_then(|value| sanitize_selected_model(&value))
+}
+
+fn sanitize_reasoning_effort(raw: &str) -> Option<String> {
+    let value = raw.trim().to_ascii_lowercase();
+    matches!(value.as_str(), "low" | "medium" | "high" | "xhigh" | "max").then_some(value)
+}
+
+fn selected_reasoning_effort_from_env() -> Option<String> {
+    env::var("TERMIX_REASONING_EFFORT")
+        .ok()
+        .and_then(|value| sanitize_reasoning_effort(&value))
 }
 
 fn build_opencode_config(mode: AgentMode, mcp: Option<&McpConnection>) -> Value {
@@ -1599,6 +1629,27 @@ mod tests {
             ]
         );
         assert_eq!(opencode_args_with_model("check", Some("--bad")).len(), 5);
+    }
+
+    #[test]
+    fn optional_effort_is_passed_as_model_variant() {
+        let args = opencode_args_with_model_and_effort(
+            "check",
+            Some("anthropic/claude-sonnet-4-5"),
+            Some("high"),
+        );
+        assert_eq!(
+            args,
+            vec![
+                "run",
+                "--format",
+                "json",
+                "--standalone",
+                "--model",
+                "anthropic/claude-sonnet-4-5#high",
+                "check"
+            ]
+        );
     }
 
     #[test]

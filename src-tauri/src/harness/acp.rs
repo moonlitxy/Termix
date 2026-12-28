@@ -160,6 +160,7 @@ pub struct AcpHost {
     models: StdMutex<Vec<HarnessModelOption>>,
     model_id: StdMutex<Option<String>>,
     model_config_id: StdMutex<String>,
+    effort_config_id: StdMutex<Option<String>>,
 }
 
 impl AcpHost {
@@ -292,6 +293,7 @@ impl AcpHost {
             models: StdMutex::new(Vec::new()),
             model_id: StdMutex::new(None),
             model_config_id: StdMutex::new("model".to_string()),
+            effort_config_id: StdMutex::new(None),
         };
 
         let init_params = json!({
@@ -404,6 +406,7 @@ impl AcpHost {
         *self.model_info.lock().unwrap() = state.model_info;
         *self.model_id.lock().unwrap() = state.model_id;
         *self.model_config_id.lock().unwrap() = state.config_id;
+        *self.effort_config_id.lock().unwrap() = parse_effort_config_id(session);
         if !state.models.is_empty() {
             *self.models.lock().unwrap() = state.models;
         } else if self.model_id.lock().unwrap().is_none() {
@@ -486,6 +489,49 @@ impl AcpHost {
             .find(|item| item.id == model_id)
             .map(|item| item.name.clone());
         *self.model_info.lock().unwrap() = display.or_else(|| Some(model_id.to_string()));
+    }
+
+    pub async fn set_effort(&self, effort: &str) -> Result<(), HarnessError> {
+        let effort = effort.trim();
+        if effort.is_empty() {
+            return Err(HarnessError::invalid_params("effort must not be empty"));
+        }
+        let Some(config_id) = self.effort_config_id.lock().unwrap().clone() else {
+            return Ok(());
+        };
+        let acp_session_id = self
+            .state
+            .acp_session_id
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| HarnessError::protocol("ACP session is not initialized"))?;
+        match self
+            .request(
+                "session/set_config_option",
+                json!({
+                    "sessionId": acp_session_id,
+                    "configId": config_id,
+                    "value": effort,
+                }),
+                DEFAULT_REQUEST_TIMEOUT,
+            )
+            .await
+        {
+            Ok(value) => {
+                if value.get("configOptions").is_some() {
+                    self.apply_model_state(&value);
+                }
+                Ok(())
+            }
+            Err(error)
+                if error.code == ERR_METHOD_NOT_FOUND
+                    || error.message.to_ascii_lowercase().contains("method not found") =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub fn pid(&self) -> u32 {
@@ -1317,7 +1363,8 @@ fn parse_model_state(session: &Value) -> AcpModelState {
             ]
             .iter()
             .find_map(|key| option.get(*key).and_then(Value::as_u64))
-            .filter(|limit| *limit > 0);
+            .filter(|limit| *limit > 0)
+            .or_else(|| super::model_sources::context_window_from_id(value));
             if let Some(existing) = models
                 .iter_mut()
                 .find(|item| item.id == value)
@@ -1352,6 +1399,34 @@ fn parse_model_state(session: &Value) -> AcpModelState {
     state.model_id = current;
     state.models = models;
     state
+}
+
+fn parse_effort_config_id(session: &Value) -> Option<String> {
+    let options = session.get("configOptions").and_then(Value::as_array)?;
+    let option = options.iter().find(|entry| {
+        let id = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let category = entry
+            .get("category")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        id.contains("effort")
+            || id.contains("thinking")
+            || id.contains("reasoning")
+            || category == "thought_level"
+            || category.contains("effort")
+            || category.contains("thinking")
+    })?;
+    option
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
 }
 
 /// 从 ACP `session/new` 返回的 `configOptions` 中解析当前模型名称。

@@ -55,6 +55,15 @@ const TURN_IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 const PLUGIN_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
 const TURN_IDLE_TIMEOUT_ENV: &str = "TERMIX_HARNESS_TURN_IDLE_TIMEOUT_SECS";
 
+fn normalize_reasoning_effort(raw: Option<&str>) -> Option<String> {
+    let value = raw?.trim().to_ascii_lowercase();
+    matches!(
+        value.as_str(),
+        "low" | "medium" | "high" | "xhigh" | "max"
+    )
+    .then_some(value)
+}
+
 fn configured_turn_idle_timeout() -> Duration {
     std::env::var(TURN_IDLE_TIMEOUT_ENV)
         .ok()
@@ -221,6 +230,8 @@ pub struct AgentSessionStartInput {
     pub mode: AgentMode,
     #[serde(default)]
     pub model_id: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -284,6 +295,7 @@ struct ActiveSession {
     model_info: Option<String>,
     models: Vec<HarnessModelOption>,
     model_id: Option<String>,
+    reasoning_effort: Option<String>,
     active_turn: StdMutex<Option<String>>,
     last_activity: StdMutex<Instant>,
 }
@@ -588,6 +600,7 @@ impl HarnessService {
         if ssh.get_handle(&input.connection_id).await.is_none() {
             return Err("connection not found; connect to the server first".into());
         }
+        let reasoning_effort = normalize_reasoning_effort(input.reasoning_effort.as_deref());
         let is_direct_api = input.harness_id == direct_api::DIRECT_API_HARNESS_ID;
         let loaded_pair = if is_direct_api {
             None
@@ -648,6 +661,9 @@ impl HarnessService {
         {
             env_overrides.insert("TERMIX_SELECTED_MODEL".into(), model_id.to_string());
         }
+        if let Some(effort) = reasoning_effort.as_deref() {
+            env_overrides.insert("TERMIX_REASONING_EFFORT".into(), effort.to_string());
+        }
         let mcp_enabled = loaded_pair
             .as_ref()
             .and_then(|(loaded, _)| loaded.manifest.mcp.as_ref())
@@ -691,6 +707,7 @@ impl HarnessService {
             }
             let mut runtime = config;
             runtime.model = selected_model.clone();
+            runtime.reasoning_effort = reasoning_effort.clone();
             let host = match DirectApiHost::start(session_id.clone(), runtime, mcp.clone()).await {
                 Ok(host) => host,
                 Err(error) => {
@@ -837,6 +854,11 @@ impl HarnessService {
                             return Err(format!("切换 ACP 模型失败：{error}"));
                         }
                     }
+                    if let Some(effort) = reasoning_effort.as_deref() {
+                        if let Err(error) = host.set_effort(effort).await {
+                            log::debug!("harness: ACP effort is unavailable: {error}");
+                        }
+                    }
                     let model_info = host.model_info();
                     let models = host.models();
                     let model_id = host.model_id().or_else(|| {
@@ -896,6 +918,7 @@ impl HarnessService {
             model_info,
             models,
             model_id,
+            reasoning_effort,
             active_turn: StdMutex::new(None),
             last_activity: StdMutex::new(Instant::now()),
         });
@@ -1105,6 +1128,11 @@ impl HarnessService {
                         if let Err(error) = next.set_model(model_id).await {
                             next.terminate().await;
                             return Err(format!("切换 ACP 模型失败：{error}"));
+                        }
+                    }
+                    if let Some(effort) = session.reasoning_effort.as_deref() {
+                        if let Err(error) = next.set_effort(effort).await {
+                            log::debug!("harness: ACP effort is unavailable: {error}");
                         }
                     }
                     let Some(events) = next.event_receiver() else {
