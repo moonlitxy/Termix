@@ -67,6 +67,28 @@ function summarizeDetectedHarnesses(list: HarnessPluginView[]) {
   };
 }
 
+interface DirectApiDraft {
+  protocol: "openai" | "anthropic";
+  baseUrl: string;
+  model: string;
+  modelsText: string;
+  apiKey: string;
+  clearApiKey: boolean;
+}
+
+function directApiDraftFrom(
+  view: HarnessSettings["directApi"] | undefined
+): DirectApiDraft {
+  return {
+    protocol: view?.protocol === "anthropic" ? "anthropic" : "openai",
+    baseUrl: view?.baseUrl ?? "",
+    model: view?.model ?? "",
+    modelsText: (view?.models ?? []).join(", "),
+    apiKey: "",
+    clearApiKey: false,
+  };
+}
+
 export function SettingsView() {
   const t = useT();
   const tab = useApp((s) => s.settingsTab);
@@ -274,6 +296,13 @@ export function SettingsView() {
   // ---- Agent Harness：本地检测与路径管理 ----
   const [harnessSettings, setHarnessSettings] =
     useState<HarnessSettings | null>(null);
+  const [directApiDraft, setDirectApiDraft] = useState<DirectApiDraft | null>(
+    null
+  );
+  const [savingDirectApi, setSavingDirectApi] = useState(false);
+  const [promptDrafts, setPromptDrafts] = useState<Record<string, string>>({});
+  const [promptHarnessId, setPromptHarnessId] = useState("direct-api");
+  const [savingHarnessPrompt, setSavingHarnessPrompt] = useState(false);
   const [harnessInstallDir, setHarnessInstallDir] = useState("");
   const [harnessPlugins, setHarnessPlugins] = useState<HarnessPluginView[]>([]);
   const [harnessLoading, setHarnessLoading] = useState(false);
@@ -344,6 +373,58 @@ export function SettingsView() {
     }
   };
 
+  const saveDirectApi = async () => {
+    if (!directApiDraft || !harnessSettings || savingDirectApi) return;
+    setSavingDirectApi(true);
+    try {
+      const models = directApiDraft.modelsText
+        .split(/[,\n]/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+      const next = await ipc.harnessSettingsSet({
+        installDir: harnessSettings.installDir,
+        directApi: {
+          protocol: directApiDraft.protocol,
+          baseUrl: directApiDraft.baseUrl.trim(),
+          model: directApiDraft.model.trim(),
+          models,
+          apiKey: directApiDraft.apiKey.trim() || undefined,
+          clearApiKey: directApiDraft.clearApiKey,
+        },
+      });
+      setHarnessSettings(next);
+      setDirectApiDraft(directApiDraftFrom(next.directApi));
+      toast.success(t("st.agent.directApiSaved"));
+      window.dispatchEvent(new Event("termix-harness-settings-changed"));
+      void ipc.harnessList().then(applyHarnessList).catch(() => {});
+    } catch (e) {
+      toast.error(backendError(String(e)));
+    } finally {
+      setSavingDirectApi(false);
+    }
+  };
+
+  const saveHarnessPrompt = async () => {
+    if (!harnessSettings || savingHarnessPrompt) return;
+    setSavingHarnessPrompt(true);
+    try {
+      const prompts = Object.fromEntries(
+        Object.entries(promptDrafts).map(([id, value]) => [id, value.trim()])
+      );
+      const next = await ipc.harnessSettingsSet({
+        installDir: harnessSettings.installDir,
+        prompts,
+      });
+      setHarnessSettings(next);
+      setPromptDrafts(next.prompts ?? {});
+      toast.success(t("st.agent.promptSaved"));
+    } catch (e) {
+      toast.error(backendError(String(e)));
+    } finally {
+      setSavingHarnessPrompt(false);
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     setHarnessLoading(true);
@@ -352,6 +433,8 @@ export function SettingsView() {
         if (cancelled) return;
         setHarnessSettings(settings);
         setHarnessInstallDir(settings.installDir);
+        setDirectApiDraft(directApiDraftFrom(settings.directApi));
+        setPromptDrafts(settings.prompts ?? {});
         applyHarnessList(list);
       })
       .catch((e) => {
@@ -1316,25 +1399,256 @@ export function SettingsView() {
           </div>
           <div className="st-hint">{t("st.agent.idleTimeoutHint")}</div>
 
-          <div className="st-row">
-            <label htmlFor="agent-default-mode">
-              {t("st.agent.defaultMode")}
-            </label>
-            <select
-              id="agent-default-mode"
-              className="ds-select"
-              value={settings.agentMode}
-              onChange={(e) =>
-                set({
-                  agentMode: e.target.value === "ask" ? "ask" : "agent",
-                })
-              }
-            >
-              <option value="agent">{t("agent.mode.agent")}</option>
-              <option value="ask">{t("agent.mode.ask")}</option>
-            </select>
+          <div className="st-direct-api">
+            <div className="st-direct-api__head">
+              <span className="st-direct-api__title">
+                <Icon name="globe" size={14} />
+                {t("st.agent.directApi")}
+              </span>
+              {harnessSettings?.directApi && (
+                <span
+                  className={
+                    "ds-tag " +
+                    (harnessSettings.directApi.configured
+                      ? "ds-tag--success"
+                      : "ds-tag--neutral")
+                  }
+                >
+                  {harnessSettings.directApi.configured
+                    ? t("st.agent.directApiConfigured")
+                    : t("st.agent.directApiUnconfigured")}
+                </span>
+              )}
+            </div>
+            <div className="st-hint">{t("st.agent.directApiHint")}</div>
+            {directApiDraft ? (
+              <>
+                <div className="st-row">
+                  <label htmlFor="direct-api-protocol">
+                    {t("st.agent.directApiProtocol")}
+                  </label>
+                  <select
+                    id="direct-api-protocol"
+                    className="ds-select"
+                    value={directApiDraft.protocol}
+                    disabled={savingDirectApi}
+                    onChange={(event) =>
+                      setDirectApiDraft({
+                        ...directApiDraft,
+                        protocol:
+                          event.target.value === "anthropic"
+                            ? "anthropic"
+                            : "openai",
+                      })
+                    }
+                  >
+                    <option value="openai">
+                      {t("st.agent.directApiOpenAI")}
+                    </option>
+                    <option value="anthropic">
+                      {t("st.agent.directApiAnthropic")}
+                    </option>
+                  </select>
+                </div>
+
+                <div className="st-row st-row--col">
+                  <label htmlFor="direct-api-base-url">
+                    {t("st.agent.directApiBaseUrl")}
+                  </label>
+                  <input
+                    id="direct-api-base-url"
+                    className="ds-input"
+                    value={directApiDraft.baseUrl}
+                    placeholder={
+                      directApiDraft.protocol === "anthropic"
+                        ? "https://api.anthropic.com"
+                        : "https://api.openai.com/v1"
+                    }
+                    spellCheck={false}
+                    disabled={savingDirectApi}
+                    onChange={(event) =>
+                      setDirectApiDraft({
+                        ...directApiDraft,
+                        baseUrl: event.target.value,
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="st-row st-row--col">
+                  <label htmlFor="direct-api-key">
+                    {t("st.agent.directApiKey")}
+                  </label>
+                  <div className="st-input-group">
+                    <input
+                      id="direct-api-key"
+                      type="password"
+                      autoComplete="new-password"
+                      className="ds-input"
+                      value={directApiDraft.apiKey}
+                      placeholder={
+                        harnessSettings?.directApi.hasApiKey &&
+                        !directApiDraft.clearApiKey
+                          ? t("st.agent.directApiKeySaved", {
+                              hint: harnessSettings.directApi.apiKeyHint,
+                            })
+                          : t("st.agent.directApiKeyPh")
+                      }
+                      spellCheck={false}
+                      disabled={savingDirectApi}
+                      onChange={(event) =>
+                        setDirectApiDraft({
+                          ...directApiDraft,
+                          apiKey: event.target.value,
+                        })
+                      }
+                    />
+                    {harnessSettings?.directApi.hasApiKey && (
+                      <button
+                        className="ds-btn ds-btn--secondary ds-btn--sm"
+                        type="button"
+                        disabled={savingDirectApi}
+                        onClick={() =>
+                          setDirectApiDraft({
+                            ...directApiDraft,
+                            clearApiKey: !directApiDraft.clearApiKey,
+                          })
+                        }
+                      >
+                        {directApiDraft.clearApiKey
+                          ? t("st.agent.directApiKeepKey")
+                          : t("st.agent.directApiClearKey")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="st-row st-row--col">
+                  <label htmlFor="direct-api-model">
+                    {t("st.agent.directApiModel")}
+                  </label>
+                  <input
+                    id="direct-api-model"
+                    className="ds-input"
+                    value={directApiDraft.model}
+                    placeholder={t("st.agent.directApiModelPh")}
+                    spellCheck={false}
+                    disabled={savingDirectApi}
+                    onChange={(event) =>
+                      setDirectApiDraft({
+                        ...directApiDraft,
+                        model: event.target.value,
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="st-row st-row--col">
+                  <label htmlFor="direct-api-models">
+                    {t("st.agent.directApiModels")}
+                  </label>
+                  <div className="ds-input ds-input--block ds-input--textarea">
+                    <textarea
+                      id="direct-api-models"
+                      rows={2}
+                      value={directApiDraft.modelsText}
+                      placeholder={t("st.agent.directApiModelsPh")}
+                      disabled={savingDirectApi}
+                      onChange={(event) =>
+                        setDirectApiDraft({
+                          ...directApiDraft,
+                          modelsText: event.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="st-actions">
+                  <button
+                    className="ds-btn ds-btn--brand ds-btn--sm"
+                    type="button"
+                    disabled={savingDirectApi || !harnessSettings}
+                    onClick={() => void saveDirectApi()}
+                  >
+                    {savingDirectApi
+                      ? t("st.saving")
+                      : t("st.agent.directApiSave")}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="st-hint">{t("st.agent.loading")}</div>
+            )}
           </div>
-          <div className="st-hint">{t("st.agent.defaultModeHint")}</div>
+
+          <div className="st-direct-api st-harness-prompt">
+            <div className="st-direct-api__head">
+              <span className="st-direct-api__title">
+                <Icon name="sparkles" size={14} />
+                {t("st.agent.promptTitle")}
+              </span>
+            </div>
+            <div className="st-hint">{t("st.agent.promptHint")}</div>
+
+            <div className="st-row">
+              <label htmlFor="agent-prompt-harness">
+                {t("st.agent.promptHarness")}
+              </label>
+              <select
+                id="agent-prompt-harness"
+                className="ds-select"
+                value={promptHarnessId}
+                onChange={(event) => setPromptHarnessId(event.target.value)}
+              >
+                <option value="direct-api">{t("st.agent.directApi")}</option>
+                {harnessPlugins.map((plugin) => (
+                  <option key={plugin.id} value={plugin.id}>
+                    {plugin.name} ({plugin.id})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="st-row st-row--col">
+              <label htmlFor="agent-prompt-text">
+                {t("st.agent.promptText")}
+              </label>
+              <div className="ds-input ds-input--block ds-input--textarea">
+                <textarea
+                  id="agent-prompt-text"
+                  rows={5}
+                  maxLength={12000}
+                  value={promptDrafts[promptHarnessId] ?? ""}
+                  placeholder={t("st.agent.promptPlaceholder")}
+                  onChange={(event) =>
+                    setPromptDrafts((prev) => ({
+                      ...prev,
+                      [promptHarnessId]: event.target.value,
+                    }))
+                  }
+                />
+              </div>
+              <div className="st-hint">
+                {t("st.agent.promptChars", {
+                  n: (promptDrafts[promptHarnessId] ?? "").length,
+                })}
+              </div>
+            </div>
+
+            <div className="st-actions">
+              <button
+                className="ds-btn ds-btn--brand ds-btn--sm"
+                type="button"
+                disabled={savingHarnessPrompt || !harnessSettings}
+                onClick={() => void saveHarnessPrompt()}
+              >
+                {savingHarnessPrompt
+                  ? t("st.saving")
+                  : t("st.agent.promptSave")}
+              </button>
+            </div>
+          </div>
 
           <div className="st-row st-row--col">
             <label>{t("st.agent.installDir")}</label>

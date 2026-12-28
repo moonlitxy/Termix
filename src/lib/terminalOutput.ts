@@ -4,7 +4,7 @@ type Listener = (e: TerminalOutputEvent) => void;
 
 const listeners = new Map<string, Set<Listener>>();
 let unlisten: (() => void) | null = null;
-let subscribing = false;
+let ready: Promise<void> | null = null;
 
 function dispatch(e: TerminalOutputEvent): void {
   const set = listeners.get(e.tabId);
@@ -12,12 +12,11 @@ function dispatch(e: TerminalOutputEvent): void {
   for (const cb of set) cb(e);
 }
 
-function ensureSubscribed(): void {
-  if (unlisten || subscribing) return;
-  subscribing = true;
-  void onTerminalOutput(dispatch)
+function ensureSubscribed(): Promise<void> {
+  if (unlisten) return Promise.resolve();
+  if (ready) return ready;
+  ready = onTerminalOutput(dispatch)
     .then((un) => {
-      subscribing = false;
       // 订阅建立期间所有监听者已退订：立即取消，避免空转
       if (listeners.size === 0) {
         un();
@@ -26,9 +25,17 @@ function ensureSubscribed(): void {
       unlisten = un;
     })
     .catch((e) => {
-      subscribing = false;
       console.error("terminal-output subscribe failed:", e);
+    })
+    .finally(() => {
+      ready = null;
     });
+  return ready;
+}
+
+/** 等待底层 terminal-output 监听真正注册完成，避免连接建立早期的提示符输出丢失。 */
+export function ensureTerminalOutputReady(): Promise<void> {
+  return ensureSubscribed();
 }
 
 /**
@@ -45,7 +52,7 @@ export function subscribeTerminalOutput(
     listeners.set(tabId, set);
   }
   set.add(cb);
-  ensureSubscribed();
+  void ensureSubscribed();
 
   return () => {
     const current = listeners.get(tabId);

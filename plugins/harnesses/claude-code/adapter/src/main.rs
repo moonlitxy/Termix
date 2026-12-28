@@ -1,3 +1,4 @@
+use std::env;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -1359,6 +1360,9 @@ fn build_claude_command(
         "--tools",
         "",
     ]);
+    if let Some(model) = selected_model_from_env() {
+        command.arg("--model").arg(model);
+    }
     command.arg("--disallowedTools").arg(
         "Bash,PowerShell,Edit,Write,NotebookEdit,WebFetch,WebSearch,Read,Glob,Grep,Task,Agent",
     );
@@ -1396,6 +1400,26 @@ fn build_claude_command(
         command.creation_flags(CREATE_NEW_PROCESS_GROUP);
     }
     command
+}
+
+fn sanitize_selected_model(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 200
+        || trimmed.starts_with('-')
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ':' | '@'))
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn selected_model_from_env() -> Option<String> {
+    env::var("TERMIX_SELECTED_MODEL")
+        .ok()
+        .and_then(|value| sanitize_selected_model(&value))
 }
 
 fn terminate_process_tree(pid: u32, force: bool) {
@@ -1595,6 +1619,21 @@ mod tests {
             .any(|pair| pair == ["--output-format", "stream-json"]));
         assert!(args.windows(2).any(|pair| pair == ["--tools", ""]));
         assert!(!args.iter().any(|arg| arg == "--dangerously-skip-permissions"));
+    }
+
+    #[test]
+    fn selected_model_is_sanitized_for_cli_argument() {
+        assert_eq!(
+            sanitize_selected_model("claude-sonnet-4-5").as_deref(),
+            Some("claude-sonnet-4-5")
+        );
+        assert_eq!(
+            sanitize_selected_model("anthropic/claude-opus-4.5").as_deref(),
+            Some("anthropic/claude-opus-4.5")
+        );
+        assert_eq!(sanitize_selected_model("--danger"), None);
+        assert_eq!(sanitize_selected_model("bad model"), None);
+        assert_eq!(sanitize_selected_model(""), None);
     }
 
     #[test]

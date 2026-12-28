@@ -52,6 +52,7 @@ const LOCAL_TOOL_DISABLE_FLAGS: &[&str] = &[
 
 const TOP_LEVEL_CONFIG_KEYS: &[&str] = &[
     "model",
+    "model_catalog_json",
     "model_provider",
     "model_context_window",
     "model_auto_compact_token_limit",
@@ -1445,9 +1446,13 @@ fn prepare_codex_home(
     config.push_str("approval_policy = \"never\"\n");
     config.push_str("sandbox_mode = \"read-only\"\n");
     config.push_str("web_search = \"disabled\"\n");
+    let selected_model = selected_model_from_env();
+    if let Some(model) = selected_model.as_deref() {
+        config.push_str(&format!("model = {model:?}\n"));
+    }
     if let Some(real) = real_codex_home.as_ref() {
         if let Ok(raw) = fs::read_to_string(real.join("config.toml")) {
-            let sanitized = sanitize_user_config(&raw);
+            let sanitized = sanitize_user_config_filtered(&raw, selected_model.is_some());
             if !sanitized.trim().is_empty() {
                 config.push('\n');
                 config.push_str(&sanitized);
@@ -1512,7 +1517,12 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
 fn sanitize_user_config(input: &str) -> String {
+    sanitize_user_config_filtered(input, false)
+}
+
+fn sanitize_user_config_filtered(input: &str, skip_model: bool) -> String {
     let mut out = String::new();
     let mut section: Option<String> = None;
     for raw in input.lines() {
@@ -1540,7 +1550,7 @@ fn sanitize_user_config(input: &str) -> String {
             continue;
         }
         let keep = match section.as_deref() {
-            None => TOP_LEVEL_CONFIG_KEYS.contains(&key),
+            None => TOP_LEVEL_CONFIG_KEYS.contains(&key) && !(skip_model && key == "model"),
             Some(name) if name.starts_with("model_providers.") => {
                 MODEL_PROVIDER_CONFIG_KEYS.contains(&key)
             }
@@ -1551,6 +1561,21 @@ fn sanitize_user_config(input: &str) -> String {
         }
     }
     out
+}
+
+fn selected_model_from_env() -> Option<String> {
+    let raw = env::var("TERMIX_SELECTED_MODEL").ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 200
+        || trimmed.starts_with('-')
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ':' | '@'))
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
 }
 
 fn simple_toml_value(value: &str) -> bool {
@@ -1734,6 +1759,7 @@ mod tests {
     fn sanitizes_user_config_and_forces_isolated_mcp() {
         let raw = r#"
 model = "gpt-5"
+model_catalog_json = "/Users/me/.codex/magpie-models.json"
 model_provider = "custom"
 approval_policy = "untrusted"
 web_search = "live"
@@ -1752,6 +1778,7 @@ http_headers = { Authorization = "Bearer secret" }
 "#;
         let sanitized = sanitize_user_config(raw);
         assert!(sanitized.contains("model = \"gpt-5\""));
+        assert!(sanitized.contains("model_catalog_json = \"/Users/me/.codex/magpie-models.json\""));
         assert!(sanitized.contains("model_provider = \"custom\""));
         assert!(sanitized.contains("[model_providers.custom]"));
         assert!(sanitized.contains("env_key = \"CUSTOM_KEY\""));

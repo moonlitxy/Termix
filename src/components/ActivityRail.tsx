@@ -15,6 +15,7 @@ interface RailItem {
 
 const ITEMS: RailItem[] = [
   { id: "overview", icon: "grid-2x2", labelKey: "rail.overview" },
+  { id: "groups", icon: "groups", labelKey: "rail.groups" },
   { id: "terminal", icon: "terminal", labelKey: "rail.terminal" },
   { id: "files", icon: "folder", labelKey: "rail.files" },
   { id: "forward", icon: "arrow-right-to-line", labelKey: "rail.forward" },

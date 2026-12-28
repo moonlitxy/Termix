@@ -767,6 +767,9 @@ fn forward_stderr(mut stderr: impl Read) {
 fn build_pi_command(harness: &HarnessSelection, workspace_dir: &Path, agent_dir: &Path) -> Command {
     let mut command = Command::new(&harness.path);
     command.args(pi_args(agent_dir));
+    if let Some(model) = selected_model_from_env() {
+        command.args(["--model", &model]);
+    }
     command.current_dir(workspace_dir);
     command.stdin(Stdio::piped());
     command.stdout(Stdio::piped());
@@ -816,6 +819,27 @@ fn pi_args(agent_dir: &Path) -> Vec<String> {
         "--session-dir".to_string(),
         agent_dir.join("sessions").to_string_lossy().to_string(),
     ]
+}
+
+fn sanitize_selected_model(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 200
+        || trimmed.starts_with('-')
+        || !trimmed.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '.' | '_' | '-' | '/' | ':' | '@' | '[' | ']')
+        })
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn selected_model_from_env() -> Option<String> {
+    env::var("TERMIX_SELECTED_MODEL")
+        .ok()
+        .and_then(|value| sanitize_selected_model(&value))
 }
 
 fn write_pi_mcp_config(
@@ -1570,6 +1594,21 @@ mod tests {
         assert!(args.iter().any(|value| value == "--no-builtin-tools"));
         assert!(args.iter().any(|value| value == "mcp__termix__*"));
         assert!(args.iter().any(|value| value == "--no-session"));
+    }
+
+    #[test]
+    fn selected_model_is_sanitized_for_cli_argument() {
+        assert_eq!(
+            sanitize_selected_model("cc-switch-open-code-go/glm-5.2").as_deref(),
+            Some("cc-switch-open-code-go/glm-5.2")
+        );
+        assert_eq!(
+            sanitize_selected_model("openai/gpt-5.2:high").as_deref(),
+            Some("openai/gpt-5.2:high")
+        );
+        assert_eq!(sanitize_selected_model("--danger"), None);
+        assert_eq!(sanitize_selected_model("bad model"), None);
+        assert_eq!(sanitize_selected_model(""), None);
     }
 
     #[test]

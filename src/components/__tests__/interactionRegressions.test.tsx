@@ -168,11 +168,27 @@ describe("标题栏与窗口边缘菜单回归", () => {
     expect(daylight).not.toContain(".activity-rail__logo");
   });
 
-  it("工作台实时入口可点击并跳转监控页", () => {
+  it("工作台支持最近 24 小时 / 7 天 / 30 天周期切换", () => {
     const overview = source("src/components/OverviewView.tsx");
     expect(overview).toContain('className="chip"');
     expect(overview).not.toContain('className="chip is-static"');
-    expect(overview).toContain('onClick={() => setActivity("monitor")}');
+    expect(overview).toContain(
+      'const PERIOD_ORDER: OverviewPeriod[] = ["24h", "7d", "30d"]'
+    );
+    expect(overview).toContain('t("overview.periodTitle")');
+    expect(overview).toContain("t(`overview.period.${period}`)");
+  });
+
+  it("监控页提供 1 小时 / 6 小时 / 24 小时范围与采样历史", () => {
+    const monitor = source("src/components/MonitorView.tsx");
+    const history = source("src/lib/monitorHistory.ts");
+    expect(monitor).toContain('useState<MonitorRange>("6h")');
+    expect(monitor).toContain("MONITOR_RANGES.map");
+    expect(monitor).toContain("t(`mon.range.${item}`)");
+    expect(monitor).toContain("recordCpuSample");
+    expect(history).toContain("MONITOR_RANGE_MS");
+    expect(history).toContain("loadCpuHistory");
+    expect(history).toContain("selectCpuRange");
   });
 
   it("浅色模式 Agent 模式选中态使用高对比文字", () => {
@@ -287,6 +303,31 @@ describe("终端提示符与 SFTP 面板交互回归", () => {
       /\.sftp-list\.is-manual-cols \.sftp-head,[\s\S]*grid-template-columns: var\(--sftp-name\)/
     );
     expect(app).toContain("sftpRatioFromDrag(");
+  });
+
+  it("右侧主机面板默认收起以放大终端，并提供多处重开入口", () => {
+    const titleBar = source("src/components/TitleBar.tsx");
+    const statusBar = source("src/components/StatusBar.tsx");
+    const inspector = source("src/components/RightInspector.tsx");
+    const daylight = source("src/styles/daylight.css");
+    expect(app).toContain(
+      "useState(\n    () => useApp.getState().agentPanelOpen\n  )"
+    );
+    expect(app).toContain("onToggleHostInspector={toggleHostInspector}");
+    expect(app).toContain("onShowHostInspector={openHostInspector}");
+    expect(app).toMatch(
+      /const toggleHostInspector = \(\) => \{\s*if \(activity === "settings" \|\| activity === "help"\) \{\s*useApp\.getState\(\)\.setActivity\("terminal"\);/
+    );
+    expect(titleBar).toContain('"titlebar__inspector-toggle"');
+    expect(titleBar).toContain('aria-label={t("inspector.host")}');
+    expect(titleBar).toContain('name="panel-right"');
+    expect(statusBar).toContain("status-bar__host-btn");
+    expect(statusBar).toContain("onShowHostInspector");
+    expect(inspector).not.toContain("insp-collapse");
+    expect(inspector).not.toContain("insp-title");
+    expect(titleBar).not.toContain('<span>{t("inspector.host")}</span>');
+    expect(daylight).toContain(".titlebar__inspector-toggle");
+    expect(daylight).toContain("padding: 0;");
   });
 });
 

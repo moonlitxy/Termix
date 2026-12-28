@@ -1,10 +1,19 @@
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import { Icon } from "./Icon";
 import { useApp, nextTabId } from "../store/app";
 import { useMonitor, selectMonitorConnection } from "../store/monitor";
 import { useT, getLang } from "../lib/i18n";
 import { formatBytes } from "../lib/formatBytes";
 import type { Session } from "../types";
+
+type OverviewPeriod = "24h" | "7d" | "30d";
+
+const PERIOD_ORDER: OverviewPeriod[] = ["24h", "7d", "30d"];
+const PERIOD_MS: Record<OverviewPeriod, number> = {
+  "24h": 24 * 60 * 60 * 1000,
+  "7d": 7 * 24 * 60 * 60 * 1000,
+  "30d": 30 * 24 * 60 * 60 * 1000,
+};
 
 function formatRecentTime(ts: number | undefined): string {
   if (!ts) return "";
@@ -30,6 +39,8 @@ export function OverviewView() {
   const metrics = useMonitor((s) => s.metrics);
   const netSpeed = useMonitor((s) => s.netSpeed);
   const connectionId = selectMonitorConnection(sftpContext, tabs, activeTabId);
+  const [period, setPeriod] = useState<OverviewPeriod>("7d");
+  const periodCutoff = Date.now() - PERIOD_MS[period];
 
   const visibleTabs = tabs.filter((tab) => !tab.hidden);
   const connectedTabs = visibleTabs.filter((tab) => tab.status === "connected");
@@ -39,16 +50,28 @@ export function OverviewView() {
   );
   const openedSessionIds = new Set(tabs.map((tab) => tab.sessionId));
   const notOpened = sessions.filter((s) => !openedSessionIds.has(s.id));
+  const periodSessions = sessions.filter(
+    (session) => (session.lastConnectedAt ?? session.createdAt) >= periodCutoff
+  );
   const activeTransfers = transfers.filter(
     (task) =>
-      task.status === "running" ||
-      task.status === "paused" ||
-      task.status === "interrupted"
+      (task.status === "running" ||
+        task.status === "paused" ||
+        task.status === "interrupted") &&
+      (task.createdAt === undefined || task.createdAt >= periodCutoff)
   );
-  const runningTransfers = transfers.filter((task) => task.status === "running");
-  const recentSessions = sessions
+  const runningTransfers = transfers.filter(
+    (task) =>
+      task.status === "running" &&
+      (task.createdAt === undefined || task.createdAt >= periodCutoff)
+  );
+  const recentSessions = periodSessions
     .slice()
-    .sort((a, b) => (b.lastConnectedAt ?? 0) - (a.lastConnectedAt ?? 0))
+    .sort(
+      (a, b) =>
+        (b.lastConnectedAt ?? b.createdAt) -
+        (a.lastConnectedAt ?? a.createdAt)
+    )
     .slice(0, 5);
 
   const tabTotal = visibleTabs.length;
@@ -80,13 +103,18 @@ export function OverviewView() {
         <button
           type="button"
           className="chip"
-          title={t("rail.monitor")}
-          aria-label={t("rail.monitor")}
-          onClick={() => setActivity("monitor")}
+          title={t("overview.periodTitle")}
+          aria-label={t("overview.periodTitle")}
+          onClick={() =>
+            setPeriod((current) => {
+              const index = PERIOD_ORDER.indexOf(current);
+              return PERIOD_ORDER[(index + 1) % PERIOD_ORDER.length];
+            })
+          }
         >
           <Icon name="clock" size={12} />
-          {t("overview.live")}
-          <Icon name="chevron-right" size={12} />
+          {t(`overview.period.${period}`)}
+          <Icon name="chevron-down" size={12} />
         </button>
       </div>
 
@@ -97,7 +125,7 @@ export function OverviewView() {
           onClick={() => setActivity("terminal")}
         >
           <span className="ov-stat__label">{t("overview.activeHosts")}</span>
-          <span className="ov-stat__num">{sessions.length}</span>
+          <span className="ov-stat__num">{periodSessions.length}</span>
           <span className="ov-stat__foot">
             {t("overview.hostsFoot", { n: groups.length })}
           </span>

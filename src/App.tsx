@@ -13,6 +13,7 @@ import { t as translate, useT } from "./lib/i18n";
 import { useMonitor, selectMonitorConnection } from "./store/monitor";
 import { ensureSysInfo, retainSysInfo } from "./lib/sysInfoCache";
 import { retainServerIps } from "./lib/serverIpCache";
+import { retainServerRegions } from "./lib/serverRegionCache";
 import { watchMaximized } from "./lib/windowControls";
 import { ActivityRail } from "./components/ActivityRail";
 import { TitleBar } from "./components/TitleBar";
@@ -20,6 +21,7 @@ import { SessionSidebar } from "./components/SessionSidebar";
 import { EditorTabs } from "./components/EditorTabs";
 import { TerminalView } from "./components/TerminalView";
 import { CommandInput } from "./components/CommandInput";
+import { TerminalHome } from "./components/TerminalHome";
 import { TransferWindow } from "./components/TransferWindow";
 import { StatusBar } from "./components/StatusBar";
 import { NewConnectionDialog } from "./components/NewConnectionDialog";
@@ -42,7 +44,7 @@ import {
   TERMINAL_FOCUS_CHANGED_EVENT,
   terminalRegistry,
 } from "./lib/terminalRegistry";
-import { appShortcutKey, isAppShortcut, isZoomShortcut } from "./lib/shortcuts";
+import { isAppShortcut, isZoomShortcut } from "./lib/shortcuts";
 import { useUpdate } from "./store/update";
 import { confirmDialog, toast } from "./store/feedback";
 import { selectWorkspaceTargetTab } from "./lib/workspaceTarget";
@@ -60,6 +62,9 @@ import {
 const SftpView = lazy(() => import("./components/SftpView").then((m) => ({ default: m.SftpView })));
 const OverviewView = lazy(() =>
   import("./components/OverviewView").then((m) => ({ default: m.OverviewView }))
+);
+const GroupsView = lazy(() =>
+  import("./components/GroupsView").then((m) => ({ default: m.GroupsView }))
 );
 const ForwardView = lazy(() =>
   import("./components/ForwardView").then((m) => ({ default: m.ForwardView }))
@@ -148,7 +153,9 @@ export default function App() {
   const agentPanelOpen = useApp((s) => s.agentPanelOpen);
   const agentRightRatio = useApp((s) => s.agentRightRatio);
   const setAgentRatio = useApp((s) => s.setAgentRatio);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(
+    () => useApp.getState().agentPanelOpen
+  );
   const [inspectorMode, setInspectorMode] = useState<"host" | "agent">(
     () => (useApp.getState().agentPanelOpen ? "agent" : "host")
   );
@@ -205,10 +212,10 @@ export default function App() {
   >(null);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [sftpRatio, setSftpRatio] = useState(() =>
-    Math.min(0.8, Math.max(0.15, loadSettings().sftpPanelRatio || 0.22))
+    Math.min(0.78, Math.max(0.18, loadSettings().sftpPanelRatio || 0.32))
   );
   const [sftpSideRatio, setSftpSideRatio] = useState(() =>
-    Math.min(0.65, Math.max(0.15, loadSettings().sftpPanelSideRatio || 0.28))
+    Math.min(0.65, Math.max(0.18, loadSettings().sftpPanelSideRatio || 0.32))
   );
 
   // 窗口最大化/全屏时去掉圆角，避免四角露出透明缝隙。
@@ -313,7 +320,7 @@ export default function App() {
 
   const adjustSftpRatio = (delta: number) => {
     setSftpRatio((current) => {
-      const ratio = Math.min(0.8, Math.max(0.15, current + delta));
+      const ratio = Math.min(0.78, Math.max(0.18, current + delta));
       saveSettings({ ...loadSettings(), sftpPanelRatio: ratio });
       return ratio;
     });
@@ -321,7 +328,7 @@ export default function App() {
 
   const adjustSftpSideRatio = (delta: number) => {
     setSftpSideRatio((current) => {
-      const ratio = Math.min(0.65, Math.max(0.15, current + delta));
+      const ratio = Math.min(0.65, Math.max(0.18, current + delta));
       saveSettings({ ...loadSettings(), sftpPanelSideRatio: ratio });
       return ratio;
     });
@@ -490,6 +497,7 @@ export default function App() {
     // 静态系统信息（OS/内核/架构/CPU）连接后只取一次；断开/关闭的缓存随之清理。
     retainSysInfo(connIds);
     retainServerIps(connIds);
+    retainServerRegions(connIds);
     connIds.forEach((id) => void ensureSysInfo(id));
   }, [tabs]);
 
@@ -727,7 +735,13 @@ export default function App() {
     // 避免 xterm 实例被销毁导致切回后 SSH 会话输出与状态丢失。
     const isTerm = activity === "terminal" || activity === "sftp";
     let activityView: ReactNode = null;
-    if (activity === "overview") {
+    if (activity === "groups") {
+      activityView = (
+        <Suspense fallback={<ViewLoading />}>
+          <GroupsView />
+        </Suspense>
+      );
+    } else if (activity === "overview") {
       activityView = (
         <Suspense fallback={<ViewLoading />}>
           <OverviewView />
@@ -834,25 +848,7 @@ export default function App() {
               <SftpView />
             </Suspense>
           ) : (
-            <div className="workspace__empty">
-              <span className="workspace__empty-logo">
-                <Icon name="terminal" size={28} />
-              </span>
-              <div className="workspace__empty-text">{t("app.emptyTitle")}</div>
-              <div className="workspace__empty-sub">{t("app.emptySub")}</div>
-              <button
-                className="ds-btn ds-btn--brand workspace__empty-btn"
-                type="button"
-                onClick={() => useApp.getState().openNewConnection()}
-              >
-                <Icon name="plus" size={14} />
-                {t("session.newConnTitle")}
-              </button>
-              <div className="workspace__empty-shortcut">
-                <span className="ds-kbd">{appShortcutKey("T")}</span>{" "}
-                {t("app.quickNew")}
-              </div>
-            </div>
+            <TerminalHome />
           )
         ) : null}
         {hasTabs && <CommandInput />}
@@ -871,8 +867,8 @@ export default function App() {
         aria-label={t("app.resizePanel")}
         tabIndex={0}
         aria-valuenow={Math.round((isSideDock ? sftpSideRatio : sftpRatio) * 100)}
-        aria-valuemin={15}
-        aria-valuemax={isSideDock ? 65 : 80}
+        aria-valuemin={18}
+        aria-valuemax={isSideDock ? 65 : 78}
         onPointerDown={startSftpResize}
         onPointerMove={moveSftpResize}
         onPointerUp={endSftpResize}
@@ -1023,9 +1019,21 @@ export default function App() {
   };
 
   const toggleHostInspector = () => {
+    if (activity === "settings" || activity === "help") {
+      useApp.getState().setActivity("terminal");
+    }
     if (inspectorOpen && inspectorMode === "host") {
       setInspectorOpen(false);
       return;
+    }
+    setInspectorMode("host");
+    useApp.getState().setAgentPanelOpen(false);
+    setInspectorOpen(true);
+  };
+
+  const openHostInspector = () => {
+    if (activity === "settings" || activity === "help") {
+      useApp.getState().setActivity("terminal");
     }
     setInspectorMode("host");
     useApp.getState().setAgentPanelOpen(false);
@@ -1160,7 +1168,10 @@ export default function App() {
               style={agentLayoutStyle}
             >
               <div className="workspace-main-column">
-                <TitleBar />
+                <TitleBar
+                  hostInspectorOpen={inspectorOpen && inspectorMode === "host"}
+                  onToggleHostInspector={toggleHostInspector}
+                />
                 <div className="workspace">
                   {renderMain()}
                   {quickSettings}
@@ -1168,6 +1179,7 @@ export default function App() {
                 <StatusBar
                   hostOpen={inspectorOpen && inspectorMode === "host"}
                   onToggleHostInspector={toggleHostInspector}
+                  onShowHostInspector={openHostInspector}
                 />
                 <TransferWindow />
               </div>
@@ -1177,9 +1189,7 @@ export default function App() {
                   "inspector-column" + (agentVisible ? " is-agent" : "")
                 }
               >
-                <RightInspector
-                  onCollapse={() => setInspectorOpen(false)}
-                />
+                <RightInspector />
                 <AgentPanel visible={agentVisible} />
               </div>
             </div>

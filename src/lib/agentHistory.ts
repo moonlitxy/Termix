@@ -15,6 +15,7 @@ export interface HistoryMessageLike {
   content: string;
   turnId?: string;
   pending?: boolean;
+  durationMs?: number;
 }
 
 export interface HistoryToolCallView extends AgentToolCallView {}
@@ -25,6 +26,7 @@ export interface HistoryUiMessage {
   content: string;
   pending: false;
   turnId?: string;
+  durationMs?: number;
 }
 
 const HISTORY_TITLE_LIMIT = 40;
@@ -55,6 +57,9 @@ export function historyMessagesForSave(
       role: message.role,
       content: message.content,
       ...(message.turnId ? { turnId: message.turnId } : {}),
+      ...(message.durationMs !== undefined
+        ? { durationMs: message.durationMs }
+        : {}),
     }));
 }
 
@@ -111,6 +116,9 @@ export function historyRecordToUi(record: AgentHistoryRecord): {
       content: message.content,
       pending: false,
       ...(message.turnId ? { turnId: message.turnId } : {}),
+      ...(message.durationMs !== undefined
+        ? { durationMs: message.durationMs }
+        : {}),
     })),
     toolCalls: record.toolCalls.map((tool) => ({
       key: toolCallKey(tool.turnId, tool.callId),

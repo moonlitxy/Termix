@@ -48,7 +48,7 @@ impl Db {
                 username TEXT, auth_type TEXT, password TEXT, private_key_path TEXT,
                 private_key_passphrase TEXT, group_id TEXT, memo TEXT, encoding TEXT,
                 created_at INTEGER, last_connected_at INTEGER,
-                jump_session_id TEXT, agent_forward INTEGER NOT NULL DEFAULT 0
+                jump_session_id TEXT, agent_forward INTEGER NOT NULL DEFAULT 0, region TEXT
             );
             CREATE TABLE IF NOT EXISTS command_history (
                 id TEXT PRIMARY KEY, session_id TEXT, command TEXT, executed_at INTEGER
@@ -73,6 +73,13 @@ impl Db {
             CREATE TABLE IF NOT EXISTS host_keys (
                 host_port TEXT PRIMARY KEY, host TEXT NOT NULL, port INTEGER NOT NULL,
                 fingerprint TEXT NOT NULL, trusted_at INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS server_regions (
+                public_ip TEXT NOT NULL,
+                lang TEXT NOT NULL,
+                region TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (public_ip, lang)
             );
             CREATE TABLE IF NOT EXISTS harness_plugins (
                 id TEXT PRIMARY KEY,
@@ -106,6 +113,7 @@ impl Db {
                 session_id TEXT NOT NULL,
                 role TEXT NOT NULL,
                 content TEXT NOT NULL,
+                duration_ms INTEGER,
                 created_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_agent_messages_session
@@ -153,6 +161,7 @@ impl Db {
         };
         // 存量库兼容：为旧版本建的 sessions 表补认证三件套字段
         db.ensure_session_auth_columns()?;
+        db.ensure_agent_message_columns()?;
         // 旧版 snippets.group_id 迁移到多对多关系表，保留原列以兼容降级使用。
         db.migrate_snippet_groups()?;
         db.deduplicate_snippet_groups()?;
@@ -207,7 +216,32 @@ impl Db {
             )
             .map_err(|e| e.to_string())?;
         }
+        if !cols.iter().any(|c| c == "region") {
+            c.execute("ALTER TABLE sessions ADD COLUMN region TEXT", [])
+                .map_err(|e| e.to_string())?;
+        }
         drop(c);
+        Ok(())
+    }
+
+    fn ensure_agent_message_columns(&self) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        let mut stmt = c
+            .prepare("PRAGMA table_info(agent_messages)")
+            .map_err(|e| e.to_string())?;
+        let cols: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        drop(stmt);
+        if !cols.iter().any(|name| name == "duration_ms") {
+            c.execute(
+                "ALTER TABLE agent_messages ADD COLUMN duration_ms INTEGER",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 
@@ -269,10 +303,17 @@ impl Db {
 
     pub fn list_sessions(&self) -> Result<Vec<Session>, String> {
         let c = self.conn.lock().unwrap();
+        let has_region: bool = c
+            .prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name='region'")
+            .and_then(|mut stmt| stmt.exists([]))
+            .unwrap_or(false);
+        let select_sql = if has_region {
+            "SELECT id,name,host,port,username,auth_type,password,private_key_path,private_key_passphrase,group_id,memo,encoding,jump_session_id,agent_forward,created_at,last_connected_at,region FROM sessions ORDER BY (last_connected_at IS NULL), last_connected_at DESC, name"
+        } else {
+            "SELECT id,name,host,port,username,auth_type,password,private_key_path,private_key_passphrase,group_id,memo,encoding,jump_session_id,agent_forward,created_at,last_connected_at,NULL FROM sessions ORDER BY (last_connected_at IS NULL), last_connected_at DESC, name"
+        };
         let mut stmt = c
-            .prepare(
-                "SELECT id,name,host,port,username,auth_type,password,private_key_path,private_key_passphrase,group_id,memo,encoding,jump_session_id,agent_forward,created_at,last_connected_at FROM sessions ORDER BY (last_connected_at IS NULL), last_connected_at DESC, name",
-            )
+            .prepare(select_sql)
             .map_err(|e| e.to_string())?;
         let rows = stmt.query_map([], |r| {
             Ok(Session {
@@ -292,6 +333,7 @@ impl Db {
                 agent_forward: r.get::<_, i64>(13).map(|v| v != 0)?,
                 created_at: r.get(14)?,
                 last_connected_at: r.get(15)?,
+                region: r.get(16)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -305,11 +347,11 @@ impl Db {
         let agent_forward: i64 = if input.agent_forward.unwrap_or(false) { 1 } else { 0 };
         let c = self.conn.lock().unwrap();
         c.execute(
-            "INSERT INTO sessions (id,name,host,port,username,auth_type,password,private_key_path,private_key_passphrase,group_id,memo,encoding,jump_session_id,agent_forward,created_at,last_connected_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)",
+            "INSERT INTO sessions (id,name,host,port,username,auth_type,password,private_key_path,private_key_passphrase,group_id,memo,encoding,jump_session_id,agent_forward,created_at,last_connected_at,region) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?)",
             params![
                 id, input.name, input.host, input.port, input.username, input.auth_type,
                 input.password, input.private_key_path, input.private_key_passphrase,
-                input.group_id, input.memo, encoding, input.jump_session_id, agent_forward, now
+                input.group_id, input.memo, encoding, input.jump_session_id, agent_forward, now, input.region
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -321,11 +363,11 @@ impl Db {
         let agent_forward: i64 = if input.agent_forward.unwrap_or(false) { 1 } else { 0 };
         let c = self.conn.lock().unwrap();
         c.execute(
-            "UPDATE sessions SET name=?,host=?,port=?,username=?,auth_type=?,password=?,private_key_path=?,private_key_passphrase=?,group_id=?,memo=?,encoding=?,jump_session_id=?,agent_forward=? WHERE id=?",
+            "UPDATE sessions SET name=?,host=?,port=?,username=?,auth_type=?,password=?,private_key_path=?,private_key_passphrase=?,group_id=?,memo=?,encoding=?,jump_session_id=?,agent_forward=?,region=? WHERE id=?",
             params![
                 input.name, input.host, input.port, input.username, input.auth_type,
                 input.password, input.private_key_path, input.private_key_passphrase,
-                input.group_id, input.memo, encoding, input.jump_session_id, agent_forward, id
+                input.group_id, input.memo, encoding, input.jump_session_id, agent_forward, input.region, id
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -400,6 +442,52 @@ impl Db {
         c.execute(
             "UPDATE sessions SET last_connected_at=? WHERE id=?",
             params![now_ms(), id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn update_session_region(&self, id: &str, region: &str) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "UPDATE sessions SET region=? WHERE id=?",
+            params![region, id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_cached_server_region(
+        &self,
+        public_ip: &str,
+        lang: &str,
+    ) -> Result<Option<String>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut stmt = c
+            .prepare("SELECT region FROM server_regions WHERE public_ip=? AND lang=?")
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt
+            .query(params![public_ip, lang])
+            .map_err(|e| e.to_string())?;
+        match rows.next().map_err(|e| e.to_string())? {
+            Some(row) => Ok(Some(row.get(0).map_err(|e| e.to_string())?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn save_cached_server_region(
+        &self,
+        public_ip: &str,
+        lang: &str,
+        region: &str,
+    ) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "INSERT INTO server_regions (public_ip, lang, region, updated_at)
+             VALUES (?,?,?,?)
+             ON CONFLICT(public_ip, lang) DO UPDATE SET
+               region=excluded.region, updated_at=excluded.updated_at",
+            params![public_ip, lang, region, now_ms()],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
@@ -914,7 +1002,7 @@ impl Db {
         {
             let mut stmt = c
                 .prepare(
-                    "SELECT role, content, created_at FROM agent_messages
+                    "SELECT role, content, created_at, duration_ms FROM agent_messages
                      WHERE session_id = ? ORDER BY id",
                 )
                 .map_err(|e| e.to_string())?;
@@ -925,6 +1013,9 @@ impl Db {
                         content: row.get(1)?,
                         created_at: row.get(2)?,
                         turn_id: None,
+                        duration_ms: row
+                            .get::<_, Option<i64>>(3)?
+                            .and_then(|value| u64::try_from(value).ok()),
                     })
                 })
                 .map_err(|e| e.to_string())?;
@@ -1033,9 +1124,15 @@ impl Db {
                 .filter(|value| *value > 0)
                 .unwrap_or(now);
             tx.execute(
-                "INSERT INTO agent_messages (session_id, role, content, created_at)
-                 VALUES (?, ?, ?, ?)",
-                params![input.id, message.role, message.content, created_at],
+                "INSERT INTO agent_messages (session_id, role, content, duration_ms, created_at)
+                 VALUES (?, ?, ?, ?, ?)",
+                params![
+                    input.id,
+                    message.role,
+                    message.content,
+                    message.duration_ms.map(|value| value as i64),
+                    created_at
+                ],
             )
             .map_err(|e| e.to_string())?;
             if let Some(turn_id) = message
@@ -1199,11 +1296,11 @@ fn apply_session_updates(
         let encoding = input.encoding.unwrap_or_else(|| "utf-8".into());
         let agent_forward: i64 = if input.agent_forward.unwrap_or(false) { 1 } else { 0 };
         tx.execute(
-            "UPDATE sessions SET name=?,host=?,port=?,username=?,auth_type=?,password=?,private_key_path=?,private_key_passphrase=?,group_id=?,memo=?,encoding=?,jump_session_id=?,agent_forward=? WHERE id=?",
+            "UPDATE sessions SET name=?,host=?,port=?,username=?,auth_type=?,password=?,private_key_path=?,private_key_passphrase=?,group_id=?,memo=?,encoding=?,jump_session_id=?,agent_forward=?,region=? WHERE id=?",
             params![
                 input.name, input.host, input.port, input.username, input.auth_type,
                 input.password, input.private_key_path, input.private_key_passphrase,
-                input.group_id, input.memo, encoding, input.jump_session_id, agent_forward, id
+                input.group_id, input.memo, encoding, input.jump_session_id, agent_forward, input.region, id
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -1273,6 +1370,7 @@ mod tests {
             private_key_passphrase: None,
             group_id: None,
             memo: None,
+            region: None,
             encoding: None,
             jump_session_id: None,
             agent_forward: None,
@@ -1428,12 +1526,14 @@ mod tests {
                     content: "检查磁盘".into(),
                     created_at: Some(100),
                     turn_id: Some("turn-1".into()),
+                    duration_ms: None,
                 },
                 crate::models::AgentHistoryMessageInput {
                     role: "assistant".into(),
                     content: "磁盘正常".into(),
                     created_at: Some(200),
                     turn_id: Some("turn-1".into()),
+                    duration_ms: Some(1830),
                 },
             ],
             tool_calls: vec![AgentHistoryToolCall {
@@ -1456,6 +1556,7 @@ mod tests {
         assert_eq!(record.messages.len(), 2);
         assert_eq!(record.messages[1].content, "磁盘正常");
         assert_eq!(record.messages[1].turn_id.as_deref(), Some("turn-1"));
+        assert_eq!(record.messages[1].duration_ms, Some(1830));
         assert_eq!(record.tool_calls.len(), 1);
         assert_eq!(record.tool_calls[0].name, "get_system_info");
         assert_eq!(record.tool_calls[0].duration_ms, Some(12));
@@ -1541,6 +1642,12 @@ mod tests {
         db.touch_session(&id).unwrap();
         assert!(db.list_sessions().unwrap()[0].last_connected_at.is_some());
 
+        db.update_session_region(&id, "中国 · 重庆").unwrap();
+        assert_eq!(
+            db.list_sessions().unwrap()[0].region.as_deref(),
+            Some("中国 · 重庆")
+        );
+
         // move group without touching other fields
         let gid = db
             .create_group(GroupInput {
@@ -1558,6 +1665,30 @@ mod tests {
         // delete
         db.delete_session(&id).unwrap();
         assert!(db.list_sessions().unwrap().is_empty());
+    }
+
+    #[test]
+    fn server_region_cache_roundtrip_per_language() {
+        let db = test_db();
+        assert_eq!(db.get_cached_server_region("1.2.3.4", "zh").unwrap(), None);
+        db.save_cached_server_region("1.2.3.4", "zh", "中国 · 重庆")
+            .unwrap();
+        db.save_cached_server_region("1.2.3.4", "en", "China · Chongqing")
+            .unwrap();
+        assert_eq!(
+            db.get_cached_server_region("1.2.3.4", "zh").unwrap().as_deref(),
+            Some("中国 · 重庆")
+        );
+        assert_eq!(
+            db.get_cached_server_region("1.2.3.4", "en").unwrap().as_deref(),
+            Some("China · Chongqing")
+        );
+        db.save_cached_server_region("1.2.3.4", "zh", "中国 · 成都")
+            .unwrap();
+        assert_eq!(
+            db.get_cached_server_region("1.2.3.4", "zh").unwrap().as_deref(),
+            Some("中国 · 成都")
+        );
     }
 
     #[test]
@@ -1606,11 +1737,13 @@ mod tests {
         let mut input = session_input("migrated");
         input.jump_session_id = Some("j".into());
         input.agent_forward = Some(true);
+        input.region = Some("重庆".into());
         let id = db.create_session(input).unwrap();
         let list = db.list_sessions().unwrap();
         assert_eq!(list[0].id, id);
         assert_eq!(list[0].jump_session_id.as_deref(), Some("j"));
         assert!(list[0].agent_forward);
+        assert_eq!(list[0].region.as_deref(), Some("重庆"));
         drop(db);
         std::fs::remove_file(&path).ok();
     }

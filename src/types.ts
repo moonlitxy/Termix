@@ -12,6 +12,7 @@ export interface Session {
   privateKeyPassphrase?: string;
   groupId?: string;
   memo?: string;
+  region?: string;
   encoding: string;
   jumpSessionId?: string;
   agentForward: boolean;
@@ -42,6 +43,7 @@ export interface SessionInput {
   privateKeyPassphrase?: string;
   groupId?: string;
   memo?: string;
+  region?: string;
   encoding?: string;
   jumpSessionId?: string;
   agentForward?: boolean;
@@ -169,6 +171,7 @@ export interface TransferProgressEvent {
 /** 主功能区（Activity Rail） */
 export type Activity =
   | "overview"
+  | "groups"
   | "terminal"
   | "sftp"
   | "files"
@@ -192,13 +195,42 @@ export type AgentSessionStatus =
   | "error";
 export type HarnessSource = "manual" | "managed" | "path" | "common";
 
+export interface HarnessModelOption {
+  id: string;
+  name: string;
+  contextWindow?: number;
+}
+
+export interface DirectApiSettingsView {
+  protocol: "openai" | "anthropic";
+  baseUrl: string;
+  model: string;
+  models: string[];
+  hasApiKey: boolean;
+  apiKeyHint: string;
+  configured: boolean;
+}
+
+export interface DirectApiSettingsInput {
+  protocol: "openai" | "anthropic";
+  baseUrl: string;
+  model: string;
+  models: string[];
+  apiKey?: string;
+  clearApiKey?: boolean;
+}
+
 export interface HarnessSettings {
   installDir: string;
   defaultPlugin: string;
+  directApi: DirectApiSettingsView;
+  prompts: Record<string, string>;
 }
 
 export interface HarnessSettingsInput {
   installDir: string;
+  directApi?: DirectApiSettingsInput;
+  prompts?: Record<string, string>;
 }
 
 export interface HarnessSetPathInput {
@@ -259,6 +291,7 @@ export interface AgentSessionStartInput {
   connectionId: string;
   harnessId: string;
   mode: AgentMode;
+  modelId?: string;
 }
 
 export interface AgentSessionInfo {
@@ -267,6 +300,8 @@ export interface AgentSessionInfo {
   connectionId: string;
   status: AgentSessionStatus;
   modelInfo?: string | null;
+  models?: HarnessModelOption[];
+  modelId?: string | null;
 }
 
 export interface AgentHistorySession {
@@ -284,6 +319,7 @@ export interface AgentHistoryMessage {
   content: string;
   createdAt: number;
   turnId?: string;
+  durationMs?: number;
 }
 
 export interface AgentHistoryToolCall {
@@ -313,6 +349,7 @@ export interface AgentHistorySaveInput {
     content: string;
     createdAt?: number;
     turnId?: string;
+    durationMs?: number;
   }>;
   toolCalls: AgentHistoryToolCall[];
 }
@@ -536,6 +573,11 @@ export interface ServerIpInfo {
 export interface ServerIpAddresses {
   private: ServerIpInfo[];
   public: ServerIpInfo[];
+}
+
+export interface ServerRegion {
+  region: string;
+  publicIp: string;
 }
 
 // ---- 安全（主密码） ----

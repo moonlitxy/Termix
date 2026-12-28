@@ -1,13 +1,15 @@
 pub mod acp;
 pub mod detect;
+pub mod direct_api;
 pub mod host;
 pub mod installer;
 pub mod mcp_bridge;
+pub mod model_sources;
 pub mod protocol;
 pub mod registry;
 pub mod tools;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -17,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use self::acp::{AcpHost, AcpSpawnConfig};
+use self::direct_api::DirectApiHost;
 use self::detect::{
     detect_harness, version_compatible, DetectionRequest, ExecutableKind, HarnessSource, SemVer,
 };
@@ -43,7 +46,10 @@ const SETTING_DEFAULT_PLUGIN: &str = "harness_default_plugin";
 const SETTING_PATH_PREFIX: &str = "harness_path_";
 const SETTING_FIXED_VERSION_PREFIX: &str = "harness_fixed_version_";
 const SETTING_LAST_VERSION_PREFIX: &str = "harness_last_version_";
+const SETTING_HARNESS_PROMPTS: &str = "harness_prompts";
 const PLUGIN_ROOT_NAME: &str = "harness-plugins";
+const MAX_HARNESS_PROMPT_CHARS: usize = 12_000;
+const MAX_HARNESS_PROMPTS: usize = 64;
 const DEFAULT_TURN_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const TURN_IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 const PLUGIN_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
@@ -88,12 +94,56 @@ pub struct HarnessInstallProgressEvent {
 pub struct HarnessSettings {
     pub install_dir: String,
     pub default_plugin: String,
+    pub direct_api: DirectApiSettingsView,
+    pub prompts: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessSettingsInput {
     pub install_dir: String,
+    #[serde(default)]
+    pub direct_api: Option<DirectApiSettingsInput>,
+    #[serde(default)]
+    pub prompts: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectApiSettingsView {
+    pub protocol: String,
+    pub base_url: String,
+    pub model: String,
+    pub models: Vec<String>,
+    pub has_api_key: bool,
+    pub api_key_hint: String,
+    pub configured: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectApiSettingsInput {
+    #[serde(default)]
+    pub protocol: String,
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub models: Vec<String>,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub clear_api_key: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessModelOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -169,6 +219,8 @@ pub struct AgentSessionStartInput {
     pub connection_id: String,
     pub harness_id: String,
     pub mode: AgentMode,
+    #[serde(default)]
+    pub model_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -180,6 +232,10 @@ pub struct AgentSessionInfo {
     pub status: AgentSessionStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_info: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<HarnessModelOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -226,6 +282,8 @@ struct ActiveSession {
     workspace_dir: PathBuf,
     status: StdMutex<AgentSessionStatus>,
     model_info: Option<String>,
+    models: Vec<HarnessModelOption>,
+    model_id: Option<String>,
     active_turn: StdMutex<Option<String>>,
     last_activity: StdMutex<Instant>,
 }
@@ -234,6 +292,7 @@ struct ActiveSession {
 enum SessionHost {
     Plugin(Arc<PluginHost>),
     Acp(Arc<AcpHost>),
+    DirectApi(Arc<DirectApiHost>),
 }
 
 impl ActiveSession {
@@ -244,6 +303,8 @@ impl ActiveSession {
             connection_id: self.connection_id.clone(),
             status: *self.status.lock().unwrap(),
             model_info: self.model_info.clone(),
+            models: self.models.clone(),
+            model_id: self.model_id.clone(),
         }
     }
 
@@ -280,6 +341,7 @@ impl ActiveSession {
 pub struct HarnessService {
     sessions: StdMutex<HashMap<String, Arc<ActiveSession>>>,
     installs: StdMutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
+    models_probe: tokio::sync::Mutex<()>,
     turn_idle_timeout: Duration,
 }
 
@@ -289,8 +351,104 @@ impl HarnessService {
         Self {
             sessions: StdMutex::new(HashMap::new()),
             installs: StdMutex::new(HashMap::new()),
+            models_probe: tokio::sync::Mutex::new(()),
             turn_idle_timeout: configured_turn_idle_timeout(),
         }
+    }
+
+    pub async fn models_list(
+        &self,
+        db: &Db,
+        data_dir: &Path,
+        harness_id: &str,
+    ) -> Result<Vec<HarnessModelOption>, String> {
+        let harness_id = harness_id.trim();
+        if harness_id.is_empty() {
+            return Err("harnessId 不能为空".into());
+        }
+        if harness_id == direct_api::DIRECT_API_HARNESS_ID {
+            return direct_api::fetch_models(db).await;
+        }
+
+        let cached_from_sessions = |id: &str| -> Option<Vec<HarnessModelOption>> {
+            let sessions = self.sessions.lock().unwrap();
+            sessions.values().find_map(|session| {
+                (session.harness_id == id && !session.models.is_empty())
+                    .then(|| session.models.clone())
+            })
+        };
+        // CLI Harness（codex / opencode / claude-code / pi）不通过协议返回模型列表，
+        // 直接读取它们自己的模型配置文件/缓存文件。
+        if let Some(home) = model_sources::home_dir() {
+            let local = model_sources::read_local_models(harness_id, &home);
+            if !local.is_empty() {
+                let session_models =
+                    cached_from_sessions(harness_id).unwrap_or_default();
+                return Ok(merge_model_options(local, session_models));
+            }
+        }
+
+        if let Some(models) = cached_from_sessions(harness_id) {
+            return Ok(models);
+        }
+
+        let _guard = self.models_probe.lock().await;
+        if let Some(models) = cached_from_sessions(harness_id) {
+            return Ok(models);
+        }
+
+        let (loaded, harness_selection) =
+            load_installed_plugin(db, data_dir, harness_id).await?;
+        if loaded.manifest.protocol != "acp" {
+            return Ok(Vec::new());
+        }
+        let acp = loaded
+            .manifest
+            .acp
+            .as_ref()
+            .ok_or_else(|| "插件清单缺少 acp 配置".to_string())?;
+        let command = loaded
+            .manifest
+            .acp_command_path(&loaded.root_dir, Path::new(&harness_selection.path))
+            .map_err(|e| format!("ACP 命令路径无效：{e}"))?;
+        let mut env = loaded
+            .manifest
+            .acp_env(&loaded.root_dir)
+            .map_err(|e| format!("ACP 环境配置无效：{e}"))?;
+        for key in &loaded.manifest.env_passthrough {
+            if let Some(value) = std::env::var_os(key) {
+                if let Some(value) = value.to_str() {
+                    if !value.is_empty() {
+                        env.insert(key.clone(), value.to_string());
+                    }
+                }
+            }
+        }
+        let workspace_dir = create_workspace_dir()?;
+        let session_id = format!("agent-models-probe-{}", uuid::Uuid::new_v4());
+        let mut config = AcpSpawnConfig::new(
+            command,
+            acp.args.clone(),
+            &workspace_dir,
+            session_id.clone(),
+        );
+        config.env = env;
+        config.mcp = None;
+
+        let probe = async {
+            let host = AcpHost::start(config).await.ok()?;
+            let models = host.models();
+            let _ = host.close_session(&session_id).await;
+            host.terminate().await;
+            Some(models)
+        };
+        let models = tokio::time::timeout(Duration::from_secs(20), probe)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        cleanup_workspace_dir(&workspace_dir);
+        Ok(models)
     }
 
     pub async fn install_harness(
@@ -430,8 +588,20 @@ impl HarnessService {
         if ssh.get_handle(&input.connection_id).await.is_none() {
             return Err("connection not found; connect to the server first".into());
         }
-        let (loaded, harness_selection) =
-            load_installed_plugin(db, data_dir, &input.harness_id).await?;
+        let is_direct_api = input.harness_id == direct_api::DIRECT_API_HARNESS_ID;
+        let loaded_pair = if is_direct_api {
+            None
+        } else {
+            Some(load_installed_plugin(db, data_dir, &input.harness_id).await?)
+        };
+        let harness_id = if is_direct_api {
+            direct_api::DIRECT_API_HARNESS_ID.to_string()
+        } else {
+            loaded_pair
+                .as_ref()
+                .map(|(loaded, _)| loaded.manifest.id.clone())
+                .unwrap_or_default()
+        };
         let session_id = format!("agent-session-{}", uuid::Uuid::new_v4());
         let workspace_dir = create_workspace_dir()?;
         let approval_app = app.clone();
@@ -461,17 +631,26 @@ impl HarnessService {
         };
         bridge.set_tools_enabled(matches!(input.mode, AgentMode::Agent));
         let mut env_overrides = std::collections::BTreeMap::new();
-        for key in &loaded.manifest.env_passthrough {
-            if let Some(value) = std::env::var_os(key) {
-                if let Some(value) = value.to_str() {
-                    env_overrides.insert(key.clone(), value.to_string());
+        if let Some((loaded, _)) = loaded_pair.as_ref() {
+            for key in &loaded.manifest.env_passthrough {
+                if let Some(value) = std::env::var_os(key) {
+                    if let Some(value) = value.to_str() {
+                        env_overrides.insert(key.clone(), value.to_string());
+                    }
                 }
             }
         }
-        let mcp_enabled = loaded
-            .manifest
-            .mcp
+        if let Some(model_id) = input
+            .model_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            env_overrides.insert("TERMIX_SELECTED_MODEL".into(), model_id.to_string());
+        }
+        let mcp_enabled = loaded_pair
             .as_ref()
+            .and_then(|(loaded, _)| loaded.manifest.mcp.as_ref())
             .map(|mcp| mcp.enabled)
             .unwrap_or(true);
         let mcp = mcp_enabled.then(|| McpServerConnection {
@@ -479,126 +658,225 @@ impl HarnessService {
             url: bridge.url(),
             token: bridge.token(),
         });
-        let (host, events, acp_template, acp_mode) = match loaded.manifest.protocol.as_str() {
-            "termix-harness-v1" => {
-                let adapter_path = loaded
-                    .manifest
-                    .adapter_path(&loaded.root_dir)
-                    .map_err(|e| format!("插件适配器路径无效：{e}"))?;
-                if !adapter_path.is_file() {
+
+        let (
+            host,
+            events,
+            acp_template,
+            acp_mode,
+            model_info,
+            models,
+            model_id,
+            approvals_supported,
+        ) = if is_direct_api {
+            let config = match direct_api::load_config(db) {
+                Ok(config) => config,
+                Err(error) => {
                     bridge.stop().await;
                     cleanup_workspace_dir(&workspace_dir);
-                    return Err(format!("插件适配器不存在：{}", adapter_path.display()));
+                    return Err(error);
                 }
-                let adapter = loaded
-                    .manifest
-                    .adapter
-                    .as_ref()
-                    .ok_or_else(|| "插件清单缺少 adapter".to_string())?;
-                let mut config = PluginSpawnConfig::new(
-                    adapter_path,
-                    adapter.args.clone(),
-                    &workspace_dir,
-                    session_id.clone(),
-                );
-                config.env = env_overrides;
-                config.harness = Some(harness_selection);
-                config.mcp = mcp;
-                let host = match PluginHost::spawn(config).await {
-                    Ok(host) => host,
-                    Err(error) => {
+            };
+            let selected_model = input
+                .model_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| config.model.clone());
+            if selected_model.is_empty() || selected_model.len() > 200 {
+                bridge.stop().await;
+                cleanup_workspace_dir(&workspace_dir);
+                return Err("模型名称无效".into());
+            }
+            let mut runtime = config;
+            runtime.model = selected_model.clone();
+            let host = match DirectApiHost::start(session_id.clone(), runtime, mcp.clone()).await {
+                Ok(host) => host,
+                Err(error) => {
+                    bridge.stop().await;
+                    cleanup_workspace_dir(&workspace_dir);
+                    return Err(error);
+                }
+            };
+            let Some(events) = host.event_receiver() else {
+                let _ = host.shutdown().await;
+                bridge.stop().await;
+                cleanup_workspace_dir(&workspace_dir);
+                return Err("direct API event receiver is unavailable".into());
+            };
+            let models = host.models();
+            (
+                SessionHost::DirectApi(Arc::new(host)),
+                events,
+                None,
+                None,
+                Some(selected_model.clone()),
+                models,
+                Some(selected_model),
+                true,
+            )
+        } else {
+            let (loaded, harness_selection) = loaded_pair
+                .expect("plugin must be loaded when direct API is disabled");
+            match loaded.manifest.protocol.as_str() {
+                "termix-harness-v1" => {
+                    let adapter_path = loaded
+                        .manifest
+                        .adapter_path(&loaded.root_dir)
+                        .map_err(|e| format!("插件适配器路径无效：{e}"))?;
+                    if !adapter_path.is_file() {
                         bridge.stop().await;
                         cleanup_workspace_dir(&workspace_dir);
-                        return Err(error.to_string());
+                        return Err(format!("插件适配器不存在：{}", adapter_path.display()));
                     }
-                };
-                if let Some(init) = host.initialize_result() {
-                    if init.plugin.id != loaded.manifest.id {
+                    let adapter = loaded
+                        .manifest
+                        .adapter
+                        .as_ref()
+                        .ok_or_else(|| "插件清单缺少 adapter".to_string())?;
+                    let mut config = PluginSpawnConfig::new(
+                        adapter_path,
+                        adapter.args.clone(),
+                        &workspace_dir,
+                        session_id.clone(),
+                    );
+                    config.env = env_overrides;
+                    config.harness = Some(harness_selection);
+                    config.mcp = mcp;
+                    let host = match PluginHost::spawn(config).await {
+                        Ok(host) => host,
+                        Err(error) => {
+                            bridge.stop().await;
+                            cleanup_workspace_dir(&workspace_dir);
+                            return Err(error.to_string());
+                        }
+                    };
+                    if let Some(init) = host.initialize_result() {
+                        if init.plugin.id != loaded.manifest.id {
+                            host.terminate().await;
+                            bridge.stop().await;
+                            cleanup_workspace_dir(&workspace_dir);
+                            return Err("plugin adapter returned a mismatched plugin id".into());
+                        }
+                    }
+                    let approvals_supported = host
+                        .initialize_result()
+                        .map(|result| result.capabilities.approvals)
+                        .unwrap_or(false);
+                    let model_id = input
+                        .model_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_string);
+                    let model_info = host.model_info().or_else(|| model_id.clone());
+                    let Some(events) = host.event_receiver() else {
                         host.terminate().await;
                         bridge.stop().await;
                         cleanup_workspace_dir(&workspace_dir);
-                        return Err("plugin adapter returned a mismatched plugin id".into());
-                    }
+                        return Err("plugin event receiver is unavailable".into());
+                    };
+                    (
+                        SessionHost::Plugin(Arc::new(host)),
+                        events,
+                        None,
+                        None,
+                        model_info,
+                        Vec::new(),
+                        model_id,
+                        approvals_supported,
+                    )
                 }
-                let Some(events) = host.event_receiver() else {
-                    host.terminate().await;
-                    bridge.stop().await;
-                    cleanup_workspace_dir(&workspace_dir);
-                    return Err("plugin event receiver is unavailable".into());
-                };
-                (SessionHost::Plugin(Arc::new(host)), events, None, None)
-            }
-            "acp" => {
-                let acp = loaded
-                    .manifest
-                    .acp
-                    .as_ref()
-                    .ok_or_else(|| "插件清单缺少 acp 配置".to_string())?;
-                let command = loaded
-                    .manifest
-                    .acp_command_path(&loaded.root_dir, Path::new(&harness_selection.path))
-                    .map_err(|e| format!("ACP 命令路径无效：{e}"))?;
-                let mut config = AcpSpawnConfig::new(
-                    command,
-                    acp.args.clone(),
-                    &workspace_dir,
-                    session_id.clone(),
-                );
-                config.env = loaded
-                    .manifest
-                    .acp_env(&loaded.root_dir)
-                    .map_err(|e| format!("ACP 环境配置无效：{e}"))?;
-                config.env.extend(env_overrides);
-                config.mcp = if input.mode == AgentMode::Agent {
-                    mcp.clone()
-                } else {
-                    None
-                };
-                let mut template = config.clone();
-                template.mcp = mcp;
-                let host = match AcpHost::start(config).await {
-                    Ok(host) => host,
-                    Err(error) => {
+                "acp" => {
+                    let acp = loaded
+                        .manifest
+                        .acp
+                        .as_ref()
+                        .ok_or_else(|| "插件清单缺少 acp 配置".to_string())?;
+                    let command = loaded
+                        .manifest
+                        .acp_command_path(&loaded.root_dir, Path::new(&harness_selection.path))
+                        .map_err(|e| format!("ACP 命令路径无效：{e}"))?;
+                    let mut config = AcpSpawnConfig::new(
+                        command,
+                        acp.args.clone(),
+                        &workspace_dir,
+                        session_id.clone(),
+                    );
+                    config.env = loaded
+                        .manifest
+                        .acp_env(&loaded.root_dir)
+                        .map_err(|e| format!("ACP 环境配置无效：{e}"))?;
+                    config.env.extend(env_overrides);
+                    config.mcp = if input.mode == AgentMode::Agent {
+                        mcp.clone()
+                    } else {
+                        None
+                    };
+                    let mut template = config.clone();
+                    template.mcp = mcp;
+                    let host = match AcpHost::start(config).await {
+                        Ok(host) => host,
+                        Err(error) => {
+                            bridge.stop().await;
+                            cleanup_workspace_dir(&workspace_dir);
+                            return Err(error.to_string());
+                        }
+                    };
+                    if let Some(model_id) = input
+                        .model_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                    {
+                        if let Err(error) = host.set_model(model_id).await {
+                            host.terminate().await;
+                            bridge.stop().await;
+                            cleanup_workspace_dir(&workspace_dir);
+                            return Err(format!("切换 ACP 模型失败：{error}"));
+                        }
+                    }
+                    let model_info = host.model_info();
+                    let models = host.models();
+                    let model_id = host.model_id().or_else(|| {
+                        input
+                            .model_id
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty())
+                            .map(str::to_string)
+                    });
+                    let approvals_supported = loaded
+                        .manifest
+                        .capabilities
+                        .iter()
+                        .any(|capability| capability == "approvals");
+                    let Some(events) = host.event_receiver() else {
+                        host.terminate().await;
                         bridge.stop().await;
                         cleanup_workspace_dir(&workspace_dir);
-                        return Err(error.to_string());
-                    }
-                };
-                let Some(events) = host.event_receiver() else {
-                    host.terminate().await;
+                        return Err("ACP event receiver is unavailable".into());
+                    };
+                    (
+                        SessionHost::Acp(Arc::new(host)),
+                        events,
+                        Some(template),
+                        Some(input.mode),
+                        model_info,
+                        models,
+                        model_id,
+                        approvals_supported,
+                    )
+                }
+                other => {
                     bridge.stop().await;
                     cleanup_workspace_dir(&workspace_dir);
-                    return Err("ACP event receiver is unavailable".into());
-                };
-                (
-                    SessionHost::Acp(Arc::new(host)),
-                    events,
-                    Some(template),
-                    Some(input.mode),
-                )
-            }
-            other => {
-                bridge.stop().await;
-                cleanup_workspace_dir(&workspace_dir);
-                return Err(format!("不支持的 Harness 插件协议：{other}"));
+                    return Err(format!("不支持的 Harness 插件协议：{other}"));
+                }
             }
         };
 
-        let model_info = match &host {
-            SessionHost::Plugin(host) => host.model_info(),
-            SessionHost::Acp(host) => host.model_info(),
-        };
-        let approvals_supported = match &host {
-            SessionHost::Plugin(host) => host
-                .initialize_result()
-                .map(|result| result.capabilities.approvals)
-                .unwrap_or(false),
-            SessionHost::Acp(_) => loaded
-                .manifest
-                .capabilities
-                .iter()
-                .any(|capability| capability == "approvals"),
-        };
         if !mcp_enabled || !approvals_supported {
             if let Some(approval) = bridge.approval() {
                 approval.set_write_enabled(false);
@@ -606,7 +884,7 @@ impl HarnessService {
         }
         let active = Arc::new(ActiveSession {
             session_id: session_id.clone(),
-            harness_id: loaded.manifest.id.clone(),
+            harness_id,
             connection_id: input.connection_id.clone(),
             host: StdMutex::new(host),
             app: app.clone(),
@@ -616,6 +894,8 @@ impl HarnessService {
             workspace_dir,
             status: StdMutex::new(AgentSessionStatus::Idle),
             model_info,
+            models,
+            model_id,
             active_turn: StdMutex::new(None),
             last_activity: StdMutex::new(Instant::now()),
         });
@@ -739,6 +1019,9 @@ impl HarnessService {
                     SessionHost::Acp(host) => {
                         let _ = host.cancel(&cleanup_session_id).await;
                     }
+                    SessionHost::DirectApi(host) => {
+                        let _ = host.cancel(&cleanup_session_id).await;
+                    }
                 }
             })
             .await;
@@ -752,7 +1035,7 @@ impl HarnessService {
             let sessions = self.sessions.lock().unwrap();
             sessions.get(session_id).and_then(|session| match session.host() {
                 SessionHost::Plugin(host) => Some(host),
-                SessionHost::Acp(_) => None,
+                SessionHost::Acp(_) | SessionHost::DirectApi(_) => None,
             })
         };
         if let Some(host) = plugin {
@@ -766,13 +1049,14 @@ impl HarnessService {
 
     pub async fn prompt(
         self: &Arc<Self>,
+        db: &Db,
         input: AgentPromptInput,
     ) -> Result<PromptResult, String> {
         let session = self.session(&input.session_id)?;
         session
             .bridge
             .set_tools_enabled(matches!(input.mode, AgentMode::Agent));
-        let messages = input
+        let mut messages: Vec<PromptMessage> = input
             .messages
             .into_iter()
             .map(|message| PromptMessage {
@@ -783,6 +1067,15 @@ impl HarnessService {
                 content: message.content,
             })
             .collect();
+        let custom_prompt = load_harness_prompts(db).remove(&session.harness_id);
+        let mut host = session.host();
+        if let Some(prompt) = custom_prompt.as_deref() {
+            apply_harness_prompt(
+                matches!(&host, SessionHost::DirectApi(_)),
+                &mut messages,
+                prompt,
+            );
+        }
         let turn_id = input.turn_id.clone();
         let params = PromptParams {
             session_id: input.session_id,
@@ -790,7 +1083,6 @@ impl HarnessService {
             mode: input.mode,
             messages,
         };
-        let mut host = session.host();
         if matches!(host, SessionHost::Acp(_)) {
             let mode_changed = session
                 .acp_mode
@@ -809,6 +1101,12 @@ impl HarnessService {
                     let next = AcpHost::start(config)
                         .await
                         .map_err(|error| error.to_string())?;
+                    if let Some(model_id) = session.model_id.as_deref() {
+                        if let Err(error) = next.set_model(model_id).await {
+                            next.terminate().await;
+                            return Err(format!("切换 ACP 模型失败：{error}"));
+                        }
+                    }
                     let Some(events) = next.event_receiver() else {
                         next.terminate().await;
                         return Err("ACP event receiver is unavailable".into());
@@ -835,6 +1133,7 @@ impl HarnessService {
         let result = match match host {
             SessionHost::Plugin(host) => host.prompt(params).await,
             SessionHost::Acp(host) => host.prompt(params).await,
+            SessionHost::DirectApi(host) => host.prompt(params).await,
         } {
             Ok(result) => result,
             Err(error) => {
@@ -859,6 +1158,7 @@ impl HarnessService {
         let result = match host {
             SessionHost::Plugin(host) => host.cancel(session_id).await,
             SessionHost::Acp(host) => host.cancel(session_id).await,
+            SessionHost::DirectApi(host) => host.cancel(session_id).await,
         }
         .map_err(|e| e.to_string())?;
         if !result.cancelled {
@@ -884,6 +1184,7 @@ impl HarnessService {
         let result = match host {
             SessionHost::Plugin(host) => host.approve(params).await,
             SessionHost::Acp(host) => host.approve(params).await,
+            SessionHost::DirectApi(_) => return Ok(false),
         }
         .map_err(|e| e.to_string())?;
         Ok(result.accepted)
@@ -935,6 +1236,64 @@ impl HarnessService {
     }
 }
 
+fn merge_model_options(
+    primary: Vec<HarnessModelOption>,
+    extra: Vec<HarnessModelOption>,
+) -> Vec<HarnessModelOption> {
+    let mut merged = primary;
+    for item in extra {
+        if let Some(existing) = merged.iter_mut().find(|existing| existing.id == item.id) {
+            if existing.context_window.is_none() {
+                existing.context_window = item.context_window;
+            }
+        } else {
+            merged.push(item);
+        }
+    }
+    merged
+}
+
+fn apply_harness_prompt(
+    is_direct_api: bool,
+    messages: &mut Vec<PromptMessage>,
+    prompt: &str,
+) {
+    let prompt = prompt.trim();
+    if prompt.is_empty() {
+        return;
+    }
+    let block = format!("<termix_custom_instructions>\n{prompt}\n</termix_custom_instructions>");
+    if is_direct_api {
+        if let Some(system) = messages
+            .iter_mut()
+            .find(|message| message.role == PromptRole::System)
+        {
+            system.content = format!("{block}\n\n{}", system.content);
+        } else {
+            messages.insert(
+                0,
+                PromptMessage {
+                    role: PromptRole::System,
+                    content: block,
+                },
+            );
+        }
+        return;
+    }
+    if let Some(user) = messages
+        .iter_mut()
+        .rev()
+        .find(|message| message.role == PromptRole::User)
+    {
+        user.content = format!("{block}\n\n{}", user.content);
+    } else {
+        messages.push(PromptMessage {
+            role: PromptRole::User,
+            content: block,
+        });
+    }
+}
+
 async fn close_active_session(session: Arc<ActiveSession>) {
     session.bridge.stop().await;
     let host = session.host();
@@ -946,6 +1305,10 @@ async fn close_active_session(session: Arc<ActiveSession>) {
             }
         }
         SessionHost::Acp(host) => {
+            let _ = host.close_session(&session.session_id).await;
+            let _ = host.shutdown().await;
+        }
+        SessionHost::DirectApi(host) => {
             let _ = host.close_session(&session.session_id).await;
             let _ = host.shutdown().await;
         }
@@ -973,7 +1336,46 @@ pub fn get_settings(db: &Db, data_dir: &Path) -> HarnessSettings {
     HarnessSettings {
         install_dir,
         default_plugin,
+        direct_api: direct_api::settings_view(db),
+        prompts: load_harness_prompts(db),
     }
+}
+
+fn load_harness_prompts(db: &Db) -> BTreeMap<String, String> {
+    db.get_setting(SETTING_HARNESS_PROMPTS)
+        .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_harness_prompts(
+    db: &Db,
+    prompts: BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut cleaned = BTreeMap::new();
+    for (harness_id, prompt) in prompts {
+        let harness_id = harness_id.trim();
+        if harness_id.is_empty() || harness_id.chars().count() > 80 {
+            return Err("Harness ID 不合法".into());
+        }
+        let prompt = prompt.trim();
+        if prompt.is_empty() {
+            continue;
+        }
+        if prompt.chars().count() > MAX_HARNESS_PROMPT_CHARS {
+            return Err(format!(
+                "自定义提示词不能超过 {MAX_HARNESS_PROMPT_CHARS} 个字符"
+            ));
+        }
+        if cleaned.len() >= MAX_HARNESS_PROMPTS {
+            return Err(format!(
+                "最多只能保存 {MAX_HARNESS_PROMPTS} 个 Harness 的提示词"
+            ));
+        }
+        cleaned.insert(harness_id.to_string(), prompt.to_string());
+    }
+    let encoded = serde_json::to_string(&cleaned)
+        .map_err(|error| format!("保存自定义提示词失败：{error}"))?;
+    db.set_setting(SETTING_HARNESS_PROMPTS, &encoded)
 }
 
 pub fn set_settings(
@@ -981,13 +1383,24 @@ pub fn set_settings(
     data_dir: &Path,
     input: HarnessSettingsInput,
 ) -> Result<HarnessSettings, String> {
-    let install_dir = validate_install_dir(&input.install_dir)?;
+    let HarnessSettingsInput {
+        install_dir: install_dir_input,
+        direct_api: direct_api_input,
+        prompts,
+    } = input;
+    let install_dir = validate_install_dir(&install_dir_input)?;
     let current = get_settings(db, data_dir);
     let old_dir = PathBuf::from(&current.install_dir);
     if old_dir != install_dir {
         migrate_managed_harnesses(db, &old_dir, &install_dir)?;
     }
     db.set_setting(SETTING_INSTALL_DIR, &install_dir.to_string_lossy())?;
+    if let Some(direct_api_input) = direct_api_input {
+        direct_api::save_settings(db, direct_api_input)?;
+    }
+    if let Some(prompts) = prompts {
+        save_harness_prompts(db, prompts)?;
+    }
     Ok(get_settings(db, data_dir))
 }
 
@@ -2121,6 +2534,95 @@ fn cleanup_stale_workspaces() {
 mod tests {
     use super::*;
 
+    #[test]
+    fn merges_model_lists_without_duplicates() {
+        let primary = vec![
+            HarnessModelOption {
+                id: "auto/glm-5.3".into(),
+                name: "GLM-5.3".into(),
+                context_window: None,
+            },
+            HarnessModelOption {
+                id: "opencode-go/deepseek-v4.1-flash".into(),
+                name: "DeepSeek V4.1 Flash".into(),
+                context_window: None,
+            },
+        ];
+        let extra = vec![
+            HarnessModelOption {
+                id: "auto/glm-5.3".into(),
+                name: "GLM-5.3 duplicate".into(),
+                context_window: Some(200_000),
+            },
+            HarnessModelOption {
+                id: "session-only/model".into(),
+                name: "Session model".into(),
+                context_window: None,
+            },
+        ];
+
+        let merged = merge_model_options(primary, extra);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0].name, "GLM-5.3");
+        assert_eq!(merged[0].context_window, Some(200_000));
+        assert_eq!(merged[2].id, "session-only/model");
+    }
+
+    #[test]
+    fn applies_custom_prompt_for_direct_api_and_cli_harnesses() {
+        let mut messages = vec![PromptMessage {
+            role: PromptRole::User,
+            content: "检查磁盘".into(),
+        }];
+        apply_harness_prompt(true, &mut messages, "只回答关键结论");
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].role, PromptRole::System);
+        assert!(messages[0].content.contains("只回答关键结论"));
+
+        let mut cli_messages = vec![
+            PromptMessage {
+                role: PromptRole::Assistant,
+                content: "上一次回答".into(),
+            },
+            PromptMessage {
+                role: PromptRole::User,
+                content: "继续检查".into(),
+            },
+        ];
+        apply_harness_prompt(false, &mut cli_messages, "回答必须使用中文");
+        assert_eq!(cli_messages.len(), 2);
+        assert!(cli_messages[1].content.contains("回答必须使用中文"));
+        assert!(cli_messages[1].content.contains("继续检查"));
+        assert_eq!(cli_messages[0].content, "上一次回答");
+    }
+
+    #[test]
+    fn persists_harness_prompts_and_removes_empty_values() {
+        let db = Db::open(":memory:").unwrap();
+        let data = temp_dir("harness-prompts");
+        let install_dir = data.to_string_lossy().to_string();
+        let prompts = BTreeMap::from([
+            ("codex".to_string(), "回答保持简洁".to_string()),
+            ("opencode".to_string(), "  ".to_string()),
+        ]);
+        let settings = set_settings(
+            &db,
+            &data,
+            HarnessSettingsInput {
+                install_dir,
+                direct_api: None,
+                prompts: Some(prompts),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            settings.prompts.get("codex").map(String::as_str),
+            Some("回答保持简洁")
+        );
+        assert!(!settings.prompts.contains_key("opencode"));
+        let _ = fs::remove_dir_all(data);
+    }
+
     fn temp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "termix-harness-test-{label}-{}",
@@ -2337,6 +2839,8 @@ mod tests {
             &data,
             HarnessSettingsInput {
                 install_dir: install_dir.to_string_lossy().to_string(),
+                direct_api: None,
+                prompts: None,
             },
         )
         .unwrap();
@@ -2458,6 +2962,8 @@ mod tests {
             &data,
             HarnessSettingsInput {
                 install_dir: new.to_string_lossy().to_string(),
+                direct_api: None,
+                prompts: None,
             },
         )
         .unwrap();

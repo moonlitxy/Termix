@@ -62,18 +62,27 @@ export function CommandInput() {
   const execute = async (cmd: string) => {
     const command = cmd.trim();
     if (!command) return;
-    if (target?.connectionId && target.shellId) {
-      await ipc.terminalWrite(target.connectionId, target.shellId, command + "\n");
-      if (target.sessionId) {
-        await ipc.historyAdd(target.sessionId, command);
-        document.dispatchEvent(new CustomEvent(HISTORY_CHANGED_EVENT, { bubbles: true }));
-      }
-    }
     const connectionId = target?.connectionId;
     const shellId = target?.shellId;
-    if (connectionId && shellId) {
-      scheduleRemoteCommandSync(command, connectionId, shellId);
+    if (!connectionId || !shellId) {
+      toast.warning(t("cmdinput.offlinePlaceholder"));
+      return;
     }
+    try {
+      await ipc.terminalWrite(connectionId, shellId, command + "\r");
+    } catch (e) {
+      toast.error(t("cmdinput.execFailed", { e: String(e) }));
+      return;
+    }
+    if (target?.sessionId) {
+      try {
+        await ipc.historyAdd(target.sessionId, command);
+        document.dispatchEvent(new CustomEvent(HISTORY_CHANGED_EVENT, { bubbles: true }));
+      } catch {
+        /* 历史记录失败不影响命令执行 */
+      }
+    }
+    scheduleRemoteCommandSync(command, connectionId, shellId);
     setValue("");
     setHistIdx(-1);
   };

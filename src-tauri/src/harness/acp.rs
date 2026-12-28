@@ -16,14 +16,15 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, Notify};
 use tokio::time::timeout;
 
+use super::HarnessModelOption;
 use super::host::{build_minimal_env, validate_launch_path};
 use super::protocol::{
     AgentEvent, ApprovalRequestEvent, ApproveDecision, ApproveParams, ApproveResult,
     CancelResult, CloseResult, DoneEvent, DoneStatus, ErrorEvent, HarnessError, McpServerConnection,
     PromptMessage, PromptParams, PromptResult, PromptRole, TextDeltaEvent, ToolCallEvent,
     ToolResultEvent, ToolResultStatus, UsageEvent, DEFAULT_INITIALIZE_TIMEOUT,
-    DEFAULT_REQUEST_TIMEOUT, ERR_HARNESS_UNAVAILABLE, ERR_POLICY_DENIED, ERR_PROTOCOL_ERROR,
-    ERR_TIMEOUT, JSONRPC_METHOD_NOT_FOUND, MAX_RECORD_BYTES,
+    DEFAULT_REQUEST_TIMEOUT, ERR_HARNESS_UNAVAILABLE, ERR_METHOD_NOT_FOUND, ERR_POLICY_DENIED,
+    ERR_PROTOCOL_ERROR, ERR_TIMEOUT, JSONRPC_METHOD_NOT_FOUND, MAX_RECORD_BYTES,
 };
 
 const ACP_PROTOCOL_VERSION: u32 = 1;
@@ -156,6 +157,9 @@ pub struct AcpHost {
     seed_history: AtomicBool,
     session_close_supported: bool,
     model_info: StdMutex<Option<String>>,
+    models: StdMutex<Vec<HarnessModelOption>>,
+    model_id: StdMutex<Option<String>>,
+    model_config_id: StdMutex<String>,
 }
 
 impl AcpHost {
@@ -285,6 +289,9 @@ impl AcpHost {
             seed_history: AtomicBool::new(true),
             session_close_supported: false,
             model_info: StdMutex::new(None),
+            models: StdMutex::new(Vec::new()),
+            model_id: StdMutex::new(None),
+            model_config_id: StdMutex::new("model".to_string()),
         };
 
         let init_params = json!({
@@ -366,7 +373,7 @@ impl AcpHost {
             ));
         };
         *host.state.acp_session_id.lock().unwrap() = Some(acp_session_id.to_string());
-        *host.model_info.lock().unwrap() = parse_model_info(&session);
+        host.apply_model_state(&session);
         let _ = config.locale;
         Ok(host)
     }
@@ -382,6 +389,103 @@ impl AcpHost {
     /// 从 ACP `session/new` 的 `configOptions` 解析当前模型（只读展示）。
     pub fn model_info(&self) -> Option<String> {
         self.model_info.lock().unwrap().clone()
+    }
+
+    pub fn models(&self) -> Vec<HarnessModelOption> {
+        self.models.lock().unwrap().clone()
+    }
+
+    pub fn model_id(&self) -> Option<String> {
+        self.model_id.lock().unwrap().clone()
+    }
+
+    fn apply_model_state(&self, session: &Value) {
+        let state = parse_model_state(session);
+        *self.model_info.lock().unwrap() = state.model_info;
+        *self.model_id.lock().unwrap() = state.model_id;
+        *self.model_config_id.lock().unwrap() = state.config_id;
+        if !state.models.is_empty() {
+            *self.models.lock().unwrap() = state.models;
+        } else if self.model_id.lock().unwrap().is_none() {
+            *self.models.lock().unwrap() = Vec::new();
+        }
+    }
+
+    /// 通过 ACP 配置项切换模型（`session/set_config_option`），兼容 `session/set_model`。
+    pub async fn set_model(&self, model_id: &str) -> Result<(), HarnessError> {
+        let model_id = model_id.trim();
+        if model_id.is_empty() {
+            return Err(HarnessError::invalid_params("modelId must not be empty"));
+        }
+        {
+            let models = self.models.lock().unwrap();
+            if !models.is_empty() && !models.iter().any(|item| item.id == model_id) {
+                return Err(HarnessError::invalid_params(format!(
+                    "unknown model option: {model_id}"
+                )));
+            }
+        }
+        let acp_session_id = self
+            .state
+            .acp_session_id
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| HarnessError::protocol("ACP session is not initialized"))?;
+        let config_id = self.model_config_id.lock().unwrap().clone();
+        let result = self
+            .request(
+                "session/set_config_option",
+                json!({
+                    "sessionId": acp_session_id,
+                    "configId": config_id,
+                    "value": model_id,
+                }),
+                DEFAULT_REQUEST_TIMEOUT,
+            )
+            .await;
+        match result {
+            Ok(value) => {
+                if value.get("configOptions").is_some() {
+                    self.apply_model_state(&value);
+                } else {
+                    self.set_model_local(model_id);
+                }
+                Ok(())
+            }
+            Err(error)
+                if error.code == ERR_METHOD_NOT_FOUND
+                    || error.message.to_ascii_lowercase().contains("method not found") =>
+            {
+                let value = self
+                    .request(
+                        "session/set_model",
+                        json!({
+                            "sessionId": acp_session_id,
+                            "modelId": model_id,
+                        }),
+                        DEFAULT_REQUEST_TIMEOUT,
+                    )
+                    .await?;
+                if value.get("configOptions").is_some() {
+                    self.apply_model_state(&value);
+                } else {
+                    self.set_model_local(model_id);
+                }
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn set_model_local(&self, model_id: &str) {
+        *self.model_id.lock().unwrap() = Some(model_id.to_string());
+        let models = self.models.lock().unwrap();
+        let display = models
+            .iter()
+            .find(|item| item.id == model_id)
+            .map(|item| item.name.clone());
+        *self.model_info.lock().unwrap() = display.or_else(|| Some(model_id.to_string()));
     }
 
     pub fn pid(&self) -> u32 {
@@ -1149,29 +1253,111 @@ fn select_permission_option(options: &[Value], decision: ApproveDecision) -> Opt
     None
 }
 
-/// 从 ACP `session/new` 返回的 `configOptions` 中解析当前模型名称。
-fn parse_model_info(session: &Value) -> Option<String> {
-    let options = session.get("configOptions")?.as_array()?;
-    let model = options
-        .iter()
-        .find(|entry| entry.get("category").and_then(Value::as_str) == Some("model"))?;
+#[derive(Debug, Clone, Default)]
+struct AcpModelState {
+    config_id: String,
+    models: Vec<HarnessModelOption>,
+    model_id: Option<String>,
+    model_info: Option<String>,
+}
+
+fn parse_model_state(session: &Value) -> AcpModelState {
+    let mut state = AcpModelState {
+        config_id: "model".into(),
+        ..Default::default()
+    };
+    let Some(options) = session.get("configOptions").and_then(Value::as_array) else {
+        return state;
+    };
+    let Some(model) = options.iter().find(|entry| {
+        entry.get("category").and_then(Value::as_str) == Some("model")
+            || entry.get("id").and_then(Value::as_str) == Some("model")
+    }) else {
+        return state;
+    };
+    if let Some(id) = model
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        state.config_id = id.to_string();
+    }
     let current = model
         .get("currentValue")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|value| !value.is_empty())?;
-    let display = model
-        .get("options")
-        .and_then(Value::as_array)
-        .and_then(|list| {
-            list.iter().find(|option| {
-                option.get("value").and_then(Value::as_str) == Some(current)
-            })
-        })
-        .and_then(|option| option.get("name").and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|name| !name.is_empty());
-    Some(display.unwrap_or(current).to_string())
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let mut models: Vec<HarnessModelOption> = Vec::new();
+    if let Some(list) = model.get("options").and_then(Value::as_array) {
+        for option in list {
+            let Some(value) = option
+                .get("value")
+                .or_else(|| option.get("id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            else {
+                continue;
+            };
+            let name = option
+                .get("name")
+                .or_else(|| option.get("label"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or(value);
+            let context_window = [
+                "context_window",
+                "contextWindow",
+                "context_length",
+                "max_model_len",
+                "max_context_length",
+            ]
+            .iter()
+            .find_map(|key| option.get(*key).and_then(Value::as_u64))
+            .filter(|limit| *limit > 0);
+            if let Some(existing) = models
+                .iter_mut()
+                .find(|item| item.id == value)
+            {
+                if existing.context_window.is_none() {
+                    existing.context_window = context_window;
+                }
+            } else {
+                models.push(HarnessModelOption {
+                    id: value.to_string(),
+                    name: name.to_string(),
+                    context_window,
+                });
+            }
+        }
+    }
+    if let Some(current) = current.as_deref() {
+        if !models.iter().any(|item| item.id == current) {
+            models.push(HarnessModelOption {
+                id: current.to_string(),
+                name: current.to_string(),
+                context_window: None,
+            });
+        }
+        let display = models
+            .iter()
+            .find(|item| item.id == current)
+            .map(|item| item.name.clone())
+            .unwrap_or_else(|| current.to_string());
+        state.model_info = Some(display);
+    }
+    state.model_id = current;
+    state.models = models;
+    state
+}
+
+/// 从 ACP `session/new` 返回的 `configOptions` 中解析当前模型名称。
+#[cfg(test)]
+fn parse_model_info(session: &Value) -> Option<String> {
+    parse_model_state(session).model_info
 }
 
 fn json_id_key(id: &Value) -> String {
@@ -1380,5 +1566,43 @@ mod tests {
         });
         assert_eq!(parse_model_info(&fallback).as_deref(), Some("opencode/custom"));
         assert_eq!(parse_model_info(&json!({})), None);
+    }
+
+    #[test]
+    fn parses_model_option_list_and_default() {
+        let session = json!({
+            "configOptions": [{
+                "id": "model",
+                "category": "model",
+                "currentValue": "gpt-5",
+                "options": [
+                    {"value": "gpt-5", "name": "GPT-5"},
+                    {"value": "claude-sonnet-4", "name": "Claude Sonnet 4"},
+                    {"value": "gpt-5", "name": "duplicate"}
+                ]
+            }]
+        });
+        let state = parse_model_state(&session);
+        assert_eq!(state.config_id, "model");
+        assert_eq!(state.model_id.as_deref(), Some("gpt-5"));
+        assert_eq!(state.model_info.as_deref(), Some("GPT-5"));
+        assert_eq!(
+            state.models,
+            vec![
+                HarnessModelOption {
+                    id: "gpt-5".into(),
+                    name: "GPT-5".into(),
+                    context_window: None,
+                },
+                HarnessModelOption {
+                    id: "claude-sonnet-4".into(),
+                    name: "Claude Sonnet 4".into(),
+                    context_window: None,
+                }
+            ]
+        );
+        let missing = parse_model_state(&json!({"configOptions": []}));
+        assert!(missing.models.is_empty());
+        assert!(missing.model_id.is_none());
     }
 }

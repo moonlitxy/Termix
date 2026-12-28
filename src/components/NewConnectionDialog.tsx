@@ -20,6 +20,7 @@ const EMPTY: SessionInput = {
   agentForward: false,
   groupId: "",
   memo: "",
+  region: "",
   encoding: "utf-8",
 };
 
@@ -53,12 +54,12 @@ export function NewConnectionDialog() {
     return () => document.removeEventListener("keydown", onEsc);
   }, [open, closeNewConnection]);
 
-  const isEnc = (s?: string) => !!s && s.startsWith("enc:v1:");
-
   useEffect(() => {
     if (!open) return;
     // 打开时刷新分组，确保能选择到最新创建的分组
     void loadGroups();
+    setShowPassword(false);
+    setShowPassphrase(false);
     if (editing) {
       setForm({
         name: editing.name,
@@ -66,16 +67,15 @@ export function NewConnectionDialog() {
         port: editing.port,
         username: editing.username,
         authType: editing.authType,
-        // 已加密的密码不回显，留空表示保持不变
-        password: isEnc(editing.password) ? "" : (editing.password ?? ""),
+        // 密码/私钥密码一律不回显，留空表示保持不变
+        password: "",
         privateKeyPath: editing.privateKeyPath ?? "",
-        privateKeyPassphrase: isEnc(editing.privateKeyPassphrase)
-          ? ""
-          : (editing.privateKeyPassphrase ?? ""),
+        privateKeyPassphrase: "",
         jumpSessionId: editing.jumpSessionId ?? "",
         agentForward: editing.agentForward ?? false,
         groupId: editing.groupId ?? "",
         memo: editing.memo ?? "",
+        region: editing.region ?? "",
         encoding: editing.encoding,
       });
     } else {
@@ -104,6 +104,8 @@ export function NewConnectionDialog() {
     return dup ? t("conn.dupName", { n }) : "";
   };
 
+  const secretPlaceholder = editing ? t("conn.passwordKeepPh") : undefined;
+
   const canSave =
     form.name.trim() && form.host.trim() && form.username.trim() && !saving;
 
@@ -122,19 +124,16 @@ export function NewConnectionDialog() {
         port: Number(form.port) || 22,
         groupId: form.groupId || undefined,
         memo: form.memo || undefined,
-        // 密码/私钥密码留空时保留原值（含密文），避免编辑其他字段时丢失密码
+        region: form.region?.trim() || undefined,
+        // 密码/私钥密码留空时传 undefined，由后端保留数据库原值
         password:
           form.authType === "password"
-            ? form.password ||
-              (editing && isEnc(editing.password) ? editing.password : undefined)
+            ? form.password?.trim() || undefined
             : undefined,
         privateKeyPath: form.authType === "key" ? form.privateKeyPath : undefined,
         privateKeyPassphrase:
           form.authType === "key"
-            ? form.privateKeyPassphrase ||
-              (editing && isEnc(editing.privateKeyPassphrase)
-                ? editing.privateKeyPassphrase
-                : undefined)
+            ? form.privateKeyPassphrase?.trim() || undefined
             : undefined,
         jumpSessionId: form.jumpSessionId || undefined,
         agentForward: form.agentForward || undefined,
@@ -283,7 +282,8 @@ export function NewConnectionDialog() {
                 type={showPassword ? "text" : "password"}
                 value={form.password}
                 onChange={(e) => set("password", e.target.value)}
-                placeholder={t("conn.passwordPh")}
+                placeholder={secretPlaceholder ?? t("conn.passwordPh")}
+                autoComplete="off"
               />
               <button
                 className="ds-input__action"
@@ -315,7 +315,8 @@ export function NewConnectionDialog() {
                   type={showPassphrase ? "text" : "password"}
                   value={form.privateKeyPassphrase}
                   onChange={(e) => set("privateKeyPassphrase", e.target.value)}
-                  placeholder={t("conn.optional")}
+                  placeholder={secretPlaceholder ?? t("conn.optional")}
+                  autoComplete="off"
                 />
                 <button
                   className="ds-input__action"

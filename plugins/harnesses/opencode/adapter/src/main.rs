@@ -764,18 +764,47 @@ fn build_opencode_command(
 }
 
 fn opencode_args(prompt: &str) -> Vec<String> {
+    opencode_args_with_model(prompt, selected_model_from_env().as_deref())
+}
+
+fn opencode_args_with_model(prompt: &str, model: Option<&str>) -> Vec<String> {
     let prompt = if prompt.starts_with('-') {
         format!("\n{prompt}")
     } else {
         prompt.to_string()
     };
-    vec![
+    let mut args = vec![
         "run".to_string(),
         "--format".to_string(),
         "json".to_string(),
         "--standalone".to_string(),
-        prompt,
-    ]
+    ];
+    if let Some(model) = model.and_then(sanitize_selected_model) {
+        args.push("--model".to_string());
+        args.push(model);
+    }
+    args.push(prompt);
+    args
+}
+
+fn sanitize_selected_model(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 200
+        || trimmed.starts_with('-')
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ':' | '@'))
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn selected_model_from_env() -> Option<String> {
+    env::var("TERMIX_SELECTED_MODEL")
+        .ok()
+        .and_then(|value| sanitize_selected_model(&value))
 }
 
 fn build_opencode_config(mode: AgentMode, mcp: Option<&McpConnection>) -> Value {
@@ -1552,6 +1581,24 @@ mod tests {
         let args = opencode_args(prompt);
         assert_eq!(args.len(), 5);
         assert_eq!(args[4], prompt);
+    }
+
+    #[test]
+    fn optional_model_is_passed_before_prompt() {
+        let args = opencode_args_with_model("check", Some("anthropic/claude-sonnet-4-5"));
+        assert_eq!(
+            args,
+            vec![
+                "run",
+                "--format",
+                "json",
+                "--standalone",
+                "--model",
+                "anthropic/claude-sonnet-4-5",
+                "check"
+            ]
+        );
+        assert_eq!(opencode_args_with_model("check", Some("--bad")).len(), 5);
     }
 
     #[test]

@@ -17,7 +17,7 @@ use crate::harness::{
 use crate::models::{
     AgentAuditEntry, AgentHistoryRecord, AgentHistorySaveInput, AgentHistorySession,
     CommandHistory, DiskInfo, ForwardRule, ForwardRuleInput, Group, GroupInput, MasterStatus,
-    Metrics, ProcInfo, ServerIpAddresses, ServerIpInfo, Session, SessionExport,
+    Metrics, ProcInfo, ServerIpAddresses, ServerIpInfo, ServerRegion, Session, SessionExport,
     SessionImportResult, SessionInput, Snippet, SnippetInput, SysInfo, TerminalSession,
 };
 use crate::sftp::{SftpItem, SftpService, TransferTask};
@@ -217,6 +217,7 @@ fn session_to_input(s: &Session) -> SessionInput {
         private_key_passphrase: s.private_key_passphrase.clone(),
         group_id: s.group_id.clone(),
         memo: s.memo.clone(),
+        region: s.region.clone(),
         encoding: Some(s.encoding.clone()),
         jump_session_id: s.jump_session_id.clone(),
         agent_forward: Some(s.agent_forward),
@@ -463,7 +464,7 @@ pub fn master_clear(master: String, state: State<'_, AppState>) -> Result<(), St
 #[tauri::command]
 pub async fn session_list(state: State<'_, AppState>) -> Result<Vec<Session>, String> {
     let sessions = state.db.list_sessions()?;
-    Ok(sessions_for_ui(sessions, state.master.key().as_ref()))
+    Ok(sessions_for_ui(sessions))
 }
 
 /// 同一分组（无分组视为同一组）内连接名称唯一性校验。
@@ -513,6 +514,7 @@ pub async fn session_update(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     ensure_session_name_unique(&state.db, &input.name, input.group_id.as_deref(), Some(&id))?;
+    preserve_blank_update_secrets(&state.db, &id, &mut input)?;
     if state.db.get_setting("master_salt").is_some() {
         match state.master.key() {
             Some(key) => encrypt_session_fields(&mut input, &key),
@@ -594,17 +596,37 @@ fn build_session_export(db: &Db, master: &MasterService) -> Result<SessionExport
     Ok(out)
 }
 
-/// 会话列表展示用：已解锁时解密密码字段；单条解密失败保留原值，
-/// 不让一条来自其他设备的密文拖垮整个列表。
-fn sessions_for_ui(mut sessions: Vec<Session>, key: Option<&crypto::MasterKey>) -> Vec<Session> {
-    if let Some(key) = key {
-        for s in sessions.iter_mut() {
-            if let Err(e) = decrypt_session_secrets(s, key) {
-                log::warn!("session {} secret decrypt failed: {e}", s.id);
-            }
-        }
+/// 会话列表返回给 UI 前统一清空敏感字段（明文与密文都不下发）。
+/// 连接与导出均直接读取 `db.list_sessions()`，不走本函数。
+fn sessions_for_ui(mut sessions: Vec<Session>) -> Vec<Session> {
+    for s in sessions.iter_mut() {
+        s.password = None;
+        s.private_key_passphrase = None;
     }
     sessions
+}
+
+/// 编辑保存时密码框留空（None 或纯空白）表示沿用数据库原密码/私钥密码，
+/// 避免把原密码更新为 NULL，或在主密码解锁态把空字符串加密覆盖。
+fn preserve_blank_update_secrets(
+    db: &Db,
+    id: &str,
+    input: &mut SessionInput,
+) -> Result<(), String> {
+    let existing = db
+        .list_sessions()?
+        .into_iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| "session not found".to_string())?;
+    let is_blank = |v: &Option<String>| v.as_deref().map(str::trim).unwrap_or("").is_empty();
+    let has_stored = |v: &Option<String>| v.as_deref().map(str::trim).unwrap_or("").len() > 0;
+    if is_blank(&input.password) && has_stored(&existing.password) {
+        input.password = existing.password.clone();
+    }
+    if is_blank(&input.private_key_passphrase) && has_stored(&existing.private_key_passphrase) {
+        input.private_key_passphrase = existing.private_key_passphrase.clone();
+    }
+    Ok(())
 }
 
 /// 输入里是否带新的明文密码（锁定状态下不允许，需先解锁）。
@@ -933,6 +955,7 @@ pub async fn ssh_config_import(
             private_key_passphrase: None,
             group_id: gid,
             memo: Some("从 ssh config 导入".into()),
+            region: None,
             encoding: Some("utf-8".into()),
             jump_session_id: None,
             agent_forward: None,
@@ -1175,6 +1198,17 @@ pub async fn harness_list(
 }
 
 #[tauri::command]
+pub async fn harness_models_list(
+    harness_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::harness::HarnessModelOption>, String> {
+    state
+        .harness
+        .models_list(&state.db, &state.data_dir, &harness_id)
+        .await
+}
+
+#[tauri::command]
 pub async fn harness_refresh(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1324,7 +1358,7 @@ pub async fn agent_prompt(
     input: AgentPromptInput,
     state: State<'_, AppState>,
 ) -> Result<crate::harness::protocol::PromptResult, String> {
-    state.harness.prompt(input).await
+    state.harness.prompt(&state.db, input).await
 }
 
 #[tauri::command]
@@ -2155,6 +2189,13 @@ pub async fn server_ip_addresses(
     connection_id: String,
     state: State<'_, AppState>,
 ) -> Result<ServerIpAddresses, String> {
+    query_server_ips(&state.ssh, &connection_id).await
+}
+
+async fn query_server_ips(
+    ssh: &SshManager,
+    connection_id: &str,
+) -> Result<ServerIpAddresses, String> {
     let script = r#"
 echo PRIVATE
 (ip -o -4 addr show scope global 2>/dev/null || true) | awk '{print $2, $4}' | cut -d/ -f1
@@ -2175,12 +2216,202 @@ for cmd in \
   esac
 done
 "#;
-    let out = state.ssh.exec_command(&connection_id, script).await?;
+    let out = ssh.exec_command(connection_id, script).await?;
     let (private_ips, public_ips) = parse_server_ips(&out);
     Ok(ServerIpAddresses {
         private: private_ips,
         public: public_ips,
     })
+}
+
+/// 把归属地接口返回的国家/省州/城市拼成简洁展示文本（去重）。
+fn format_region_label(country: &str, region: &str, city: &str) -> String {
+    let country = country.trim();
+    let region = region.trim();
+    let city = city.trim();
+    let place = if !city.is_empty() {
+        city
+    } else if !region.is_empty() {
+        region
+    } else {
+        ""
+    };
+    let place = strip_region_suffix(place);
+    if country.is_empty() {
+        return place.to_string();
+    }
+    if place.is_empty() || place == country || place.contains(country) || country.contains(place) {
+        return country.to_string();
+    }
+    format!("{country} · {place}")
+}
+
+/// 去掉行政区划末尾的「市」（保留「城市」等两字词）。
+fn strip_region_suffix(value: &str) -> &str {
+    let trimmed = value.trim();
+    if trimmed.chars().count() >= 3 {
+        trimmed.strip_suffix('市').unwrap_or(trimmed)
+    } else {
+        trimmed
+    }
+}
+
+fn normalize_region_label(label: &str) -> String {
+    label
+        .split(" · ")
+        .map(strip_region_suffix)
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// 解析常见 IP 归属地接口返回的 JSON。
+fn parse_region_payload(body: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    if value.get("success").and_then(serde_json::Value::as_bool) == Some(false) {
+        return None;
+    }
+    if value.get("status").and_then(serde_json::Value::as_str) == Some("fail") {
+        return None;
+    }
+    if value.get("error").is_some() {
+        return None;
+    }
+    let pick = |keys: &[&str]| -> String {
+        keys.iter()
+            .find_map(|key| value.get(*key).and_then(serde_json::Value::as_str))
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let country = pick(&["country", "country_name"]);
+    let region = pick(&["region", "regionName", "region_name"]);
+    let city = pick(&["city"]);
+    let label = format_region_label(&country, &region, &city);
+    (!label.is_empty()).then_some(label)
+}
+
+fn translate_region_token(token: &str) -> &str {
+    match token.trim().to_ascii_lowercase().as_str() {
+        "china" => "中国",
+        "singapore" => "新加坡",
+        "japan" => "日本",
+        "south korea" | "korea" => "韩国",
+        "united states" | "usa" | "us" => "美国",
+        "germany" => "德国",
+        "united kingdom" | "uk" => "英国",
+        "france" => "法国",
+        "hong kong" => "中国香港",
+        "taiwan" => "中国台湾",
+        "australia" => "澳大利亚",
+        "canada" => "加拿大",
+        "netherlands" => "荷兰",
+        "russia" => "俄罗斯",
+        "india" => "印度",
+        "indonesia" => "印度尼西亚",
+        "malaysia" => "马来西亚",
+        "thailand" => "泰国",
+        "vietnam" => "越南",
+        "chongqing" => "重庆",
+        "shanghai" => "上海",
+        "beijing" => "北京",
+        "shenzhen" => "深圳",
+        "guangzhou" => "广州",
+        "hangzhou" => "杭州",
+        "chengdu" => "成都",
+        "tokyo" => "东京",
+        _ => token,
+    }
+}
+
+/// 中文界面下，如果上游接口返回英文，按常见国家/城市词表做兜底翻译。
+fn localize_region_label(label: &str, lang: &str) -> String {
+    if !lang.starts_with("zh") {
+        return normalize_region_label(label);
+    }
+    let parts: Vec<&str> = label
+        .split(" · ")
+        .map(|part| strip_region_suffix(translate_region_token(part)))
+        .collect();
+    parts.join(" · ")
+}
+
+fn region_endpoints(ip: &str, lang: &str) -> Vec<String> {
+    if lang.starts_with("zh") {
+        vec![
+            format!("http://ip-api.com/json/{ip}?lang=zh-CN&fields=status,country,regionName,city"),
+            format!("https://ipwho.is/{ip}"),
+            format!("https://ipinfo.io/{ip}/json"),
+            format!("https://ipapi.co/{ip}/json/"),
+        ]
+    } else {
+        vec![
+            format!("https://ipwho.is/{ip}"),
+            format!("https://ipinfo.io/{ip}/json"),
+            format!("https://ipapi.co/{ip}/json/"),
+            format!("http://ip-api.com/json/{ip}?lang=en&fields=status,country,regionName,city"),
+        ]
+    }
+}
+
+async fn lookup_region_by_ip(ip: &str, lang: &str) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(6))
+        .user_agent(concat!("Termix/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| format!("初始化归属地查询客户端失败：{e}"))?;
+    for endpoint in region_endpoints(ip, lang) {
+        let response = match client.get(&endpoint).send().await {
+            Ok(response) => response,
+            Err(_) => continue,
+        };
+        if !response.status().is_success() {
+            continue;
+        }
+        let body = response.text().await.unwrap_or_default();
+        if let Some(label) = parse_region_payload(&body) {
+            return Ok(localize_region_label(&label, lang));
+        }
+    }
+    Err("无法通过归属地服务识别主机区域".to_string())
+}
+
+#[tauri::command]
+pub async fn server_region(
+    connection_id: String,
+    session_id: Option<String>,
+    lang: Option<String>,
+    force: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<ServerRegion, String> {
+    let lang = if lang.as_deref().unwrap_or("zh").starts_with("zh") {
+        "zh"
+    } else {
+        "en"
+    };
+    let ips = query_server_ips(&state.ssh, &connection_id).await?;
+    let public_ip = ips
+        .public
+        .first()
+        .map(|item| item.address.clone())
+        .ok_or_else(|| "该主机没有可用的公网 IP，无法识别区域".to_string())?;
+    let cached = if force.unwrap_or(false) {
+        None
+    } else {
+        state.db.get_cached_server_region(&public_ip, lang)?
+    };
+    let region = match cached {
+        Some(cached) => normalize_region_label(&cached),
+        None => {
+            let detected = normalize_region_label(&lookup_region_by_ip(&public_ip, lang).await?);
+            state.db.save_cached_server_region(&public_ip, lang, &detected)?;
+            detected
+        }
+    };
+    if let Some(id) = session_id.as_deref() {
+        let _ = state.db.update_session_region(id, &region);
+    }
+    Ok(ServerRegion { region, public_ip })
 }
 
 fn parse_mem(s: &str) -> (u64, u64) {
@@ -2265,6 +2496,7 @@ mod tests {
             private_key_passphrase: None,
             group_id: None,
             memo: None,
+            region: None,
             encoding: None,
             jump_session_id: None,
             agent_forward: None,
@@ -2328,23 +2560,64 @@ mod tests {
     }
 
     #[test]
-    fn sessions_for_ui_decrypts_when_unlocked_and_keeps_broken_values() {
+    fn sessions_for_ui_strips_passwords_and_passphrases() {
         let db = Db::open(":memory:").unwrap();
         let key = crypto::derive_key("master-pass", b"0123456789abcdef");
         let ciphertext = crypto::encrypt(&key, "secret");
-        db.create_session(session_input_with_password(&ciphertext))
-            .unwrap();
-        db.create_session(session_input_with_password("enc:v1:aaaa:bbbb"))
+        let mut input = session_input_with_password(&ciphertext);
+        input.private_key_passphrase = Some("plain-passphrase".into());
+        db.create_session(input).unwrap();
+        db.create_session(session_input_with_password("plain-stored-password"))
             .unwrap();
 
-        let sessions = sessions_for_ui(db.list_sessions().unwrap(), Some(&key));
-        assert!(sessions
+        // 即使持有解锁密钥，也不能把解密后的明文或原始密文下发给前端
+        let sessions = sessions_for_ui(db.list_sessions().unwrap());
+        assert_eq!(sessions.len(), 2);
+        for s in &sessions {
+            assert_eq!(s.password, None);
+            assert_eq!(s.private_key_passphrase, None);
+        }
+        // 数据库内原始凭证未被破坏，内部连接仍可使用
+        let stored = db.list_sessions().unwrap();
+        assert!(stored
             .iter()
-            .any(|s| s.password.as_deref() == Some("secret")));
-        // 无法解密的存量数据保留原值，不能让整个列表失败
-        assert!(sessions
-            .iter()
-            .any(|s| s.password.as_deref() == Some("enc:v1:aaaa:bbbb")));
+            .any(|s| s.password.as_deref() == Some(ciphertext.as_str())));
+    }
+
+    #[test]
+    fn preserve_blank_update_secrets_keeps_stored_password() {
+        let db = Db::open(":memory:").unwrap();
+        let mut input = session_input_with_password("plain-secret");
+        input.private_key_passphrase = Some("key-secret".into());
+        let id = db.create_session(input).unwrap();
+
+        let mut keep = session_input_with_password("");
+        keep.private_key_passphrase = None;
+        preserve_blank_update_secrets(&db, &id, &mut keep).unwrap();
+        assert_eq!(keep.password.as_deref(), Some("plain-secret"));
+        assert_eq!(keep.private_key_passphrase.as_deref(), Some("key-secret"));
+
+        let mut missing = session_input_with_password("new-secret");
+        missing.private_key_passphrase = Some("new-key-secret".into());
+        preserve_blank_update_secrets(&db, &id, &mut missing).unwrap();
+        assert_eq!(missing.password.as_deref(), Some("new-secret"));
+        assert_eq!(missing.private_key_passphrase.as_deref(), Some("new-key-secret"));
+
+        let mut ws = session_input_with_password("   ");
+        preserve_blank_update_secrets(&db, &id, &mut ws).unwrap();
+        assert_eq!(ws.password.as_deref(), Some("plain-secret"));
+
+        let key = crypto::derive_key("master-pass", b"0123456789abcdef");
+        let ciphertext = crypto::encrypt(&key, "secret");
+        let ct_id = db
+            .create_session(session_input_with_password(&ciphertext))
+            .unwrap();
+        let mut locked = session_input_with_password("");
+        preserve_blank_update_secrets(&db, &ct_id, &mut locked).unwrap();
+        assert_eq!(locked.password.as_deref(), Some(ciphertext.as_str()));
+
+        let mut orphan = session_input_with_password("");
+        assert!(preserve_blank_update_secrets(&db, "missing-id", &mut orphan).is_err());
     }
 
     #[cfg(unix)]
@@ -2407,6 +2680,47 @@ mod tests {
         assert_eq!(private_ips.len(), 1);
         assert_eq!(public_ips.len(), 1);
         assert_eq!(public_ips[0].address, "47.98.123.45");
+    }
+
+    #[test]
+    fn format_region_label_dedupes_country_and_place() {
+        assert_eq!(format_region_label("中国", "重庆市", "重庆"), "中国 · 重庆");
+        assert_eq!(format_region_label("中国", "重庆市", ""), "中国 · 重庆");
+        assert_eq!(format_region_label("新加坡", "新加坡", "新加坡"), "新加坡");
+        assert_eq!(format_region_label("", "重庆市", "重庆"), "重庆");
+        assert_eq!(format_region_label("中国", "", ""), "中国");
+        assert_eq!(format_region_label("", "", ""), "");
+    }
+
+    #[test]
+    fn parse_region_payload_supports_common_providers() {
+        let whois = r#"{"success":true,"country":"中国","region":"重庆市","city":"重庆"}"#;
+        assert_eq!(parse_region_payload(whois).as_deref(), Some("中国 · 重庆"));
+        let ipinfo = r#"{"city":"Singapore","region":"Singapore","country":"SG"}"#;
+        assert_eq!(parse_region_payload(ipinfo).as_deref(), Some("SG · Singapore"));
+        let ipapi = r#"{"country_name":"Japan","region":"Tokyo","city":"Tokyo"}"#;
+        assert_eq!(parse_region_payload(ipapi).as_deref(), Some("Japan · Tokyo"));
+        assert_eq!(parse_region_payload(r#"{"success":false}"#), None);
+        assert_eq!(parse_region_payload(r#"{"error":true}"#), None);
+        assert_eq!(parse_region_payload("not json"), None);
+    }
+
+    #[test]
+    fn localize_region_label_translates_english_for_chinese_ui() {
+        assert_eq!(localize_region_label("China · Chongqing", "zh"), "中国 · 重庆");
+        assert_eq!(localize_region_label("Singapore", "zh"), "新加坡");
+        assert_eq!(localize_region_label("中国 · 重庆", "zh"), "中国 · 重庆");
+        assert_eq!(localize_region_label("中国 · 重庆市", "zh"), "中国 · 重庆");
+        assert_eq!(localize_region_label("China · Chongqing", "en"), "China · Chongqing");
+    }
+
+    #[test]
+    fn region_endpoints_prefer_chinese_provider_when_lang_zh() {
+        let zh = region_endpoints("47.98.123.45", "zh");
+        assert!(zh[0].contains("ip-api.com"));
+        assert!(zh[0].contains("lang=zh-CN"));
+        let en = region_endpoints("47.98.123.45", "en");
+        assert!(en[0].contains("ipwho.is"));
     }
 
     #[test]
@@ -2586,6 +2900,7 @@ tmpfs           1000000    100000     900000  10% /run";
             private_key_passphrase: None,
             group_id: None,
             memo: None,
+            region: None,
             encoding: None,
             jump_session_id: None,
             agent_forward: None,

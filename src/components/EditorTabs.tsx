@@ -9,6 +9,10 @@ import { createSplitTab, type TabDropPosition } from "../lib/tabs";
 import { useT } from "../lib/i18n";
 import { connButtonClass, toConnVisual } from "../lib/connectionStatus";
 import { appShortcutKey } from "../lib/shortcuts";
+import {
+  formatConnectedTime,
+  recentConnectedSessions,
+} from "../lib/recentConnections";
 import type { Session } from "../types";
 
 interface CtxMenu {
@@ -54,26 +58,16 @@ export function EditorTabs() {
     [groups]
   );
 
-  const allSessions = useMemo(() => {
-    return sessions
-      .slice()
-      .sort((a, b) => {
-        const byRecent = (b.lastConnectedAt ?? 0) - (a.lastConnectedAt ?? 0);
-        return byRecent || a.name.localeCompare(b.name, "zh-CN");
-      });
-  }, [sessions]);
-
-  const recentSessions = useMemo(() => {
-    return allSessions
-      .filter((session) => session.lastConnectedAt)
-      .slice(0, 5);
-  }, [allSessions]);
+  const recentSessions = useMemo(
+    () => recentConnectedSessions(sessions),
+    [sessions]
+  );
 
   const normalizedAddQuery = addMenuQuery.trim().toLowerCase();
 
   const filteredSessions = useMemo(() => {
-    if (!normalizedAddQuery) return allSessions;
-    return allSessions.filter((session) => {
+    if (!normalizedAddQuery) return recentSessions;
+    return recentSessions.filter((session) => {
       const groupName = session.groupId
         ? groupNameById.get(session.groupId) ?? ""
         : "";
@@ -85,13 +79,7 @@ export function EditorTabs() {
         groupName,
       ].some((value) => value.toLowerCase().includes(normalizedAddQuery));
     });
-  }, [allSessions, groupNameById, normalizedAddQuery]);
-
-  const otherSessions = useMemo(() => {
-    if (normalizedAddQuery) return [];
-    const recentIds = new Set(recentSessions.map((session) => session.id));
-    return allSessions.filter((session) => !recentIds.has(session.id));
-  }, [allSessions, normalizedAddQuery, recentSessions]);
+  }, [recentSessions, groupNameById, normalizedAddQuery]);
 
   const openSessionTab = (s: Session) => {
     useApp.setState({ activity: "terminal" });
@@ -420,6 +408,9 @@ export function EditorTabs() {
         <span className="editor-tabs__session-name">{session.name}</span>
         <span className="editor-tabs__session-host">
           {session.username}@{session.host}:{session.port}
+          {session.lastConnectedAt
+            ? ` · ${formatConnectedTime(session.lastConnectedAt)}`
+            : ""}
         </span>
       </div>
     </button>
@@ -532,9 +523,9 @@ export function EditorTabs() {
                 />
               </div>
               <div className="editor-tabs__menu-list">
-                {allSessions.length === 0 ? (
+                {recentSessions.length === 0 ? (
                   <div className="editor-tabs__menu-empty">
-                    {tr("tab.noConnections")}
+                    {tr("tab.noRecentConnections")}
                   </div>
                 ) : normalizedAddQuery ? (
                   <>
@@ -552,24 +543,11 @@ export function EditorTabs() {
                   </>
                 ) : (
                   <>
-                    {recentSessions.length > 0 && (
-                      <>
-                        <div className="editor-tabs__menu-head">
-                          <Icon name="clock" size={12} />
-                          <span>{tr("tab.recentConnections")}</span>
-                        </div>
-                        {recentSessions.map(renderAddMenuSession)}
-                      </>
-                    )}
-                    {otherSessions.length > 0 && (
-                      <>
-                        <div className="editor-tabs__menu-head">
-                          <Icon name="terminal" size={12} />
-                          <span>{tr("tab.allConnections")}</span>
-                        </div>
-                        {otherSessions.map(renderAddMenuSession)}
-                      </>
-                    )}
+                    <div className="editor-tabs__menu-head">
+                      <Icon name="clock" size={12} />
+                      <span>{tr("tab.recentConnections")}</span>
+                    </div>
+                    {recentSessions.map(renderAddMenuSession)}
                   </>
                 )}
               </div>

@@ -16,6 +16,7 @@ describe("AgentPanel 停靠与协议接入回归", () => {
   const ipc = read("src/lib/ipc.ts");
   const i18n = read("src/lib/i18n.ts");
   const css = read("src/styles/global.css");
+  const types = read("src/types.ts");
 
   it("Agent 作为 workspace 级常驻停靠面板，不再是全屏 Activity", () => {
     expect(app).toContain("AgentPanel");
@@ -48,10 +49,8 @@ describe("AgentPanel 停靠与协议接入回归", () => {
     expect(app).not.toContain("inspectorTab");
     const statusBar = read("src/components/StatusBar.tsx");
     expect(statusBar).toContain("onToggleHostInspector");
-    expect(statusBar).toContain('name="plug"');
     const inspector = read("src/components/RightInspector.tsx");
     expect(inspector).not.toContain("insp-tabs");
-    expect(inspector).toContain('name="chevron-left"');
     expect(inspector).not.toContain('<Icon name="terminal" size={13} />');
   });
 
@@ -151,6 +150,54 @@ describe("AgentPanel 停靠与协议接入回归", () => {
     expect(panel).toContain("pinnedConnectionIds");
     expect(panel).toContain("agent-model-badge");
     expect(panel).toContain("modelInfo");
+  });
+
+  it("支持 Harness 模型选择与直接 API 配置入口", () => {
+    expect(panel).toContain('"direct-api"');
+    expect(panel).toContain("termix.agentModelByHarness");
+    expect(panel).toContain("agent-inline-select--model");
+    expect(panel).toContain("AgentDropdown");
+    expect(panel).toContain("modelId:");
+    expect(panel).toContain("harnessModelsList");
+    expect(panel).not.toContain("AGENT_MODEL_PRESETS");
+    expect(panel).not.toContain("agent-model-presets");
+    expect(types).toContain("HarnessModelOption");
+    expect(types).toContain("DirectApiSettingsView");
+    const settingsView = read("src/components/SettingsView.tsx");
+    expect(settingsView).toContain("st-direct-api");
+    expect(settingsView).toContain("directApi:");
+    expect(settingsView).toContain("termix-harness-settings-changed");
+  });
+
+  it("对话框移除 Ask / Agent 切换并固定使用 Agent 会话模式", () => {
+    expect(panel).not.toContain("className=\"agent-mode-switch\"");
+    expect(panel).not.toMatch(/\bchooseMode\b/);
+    expect(panel).not.toContain("setMode(");
+    expect(panel).toContain('const mode = "agent" as const;');
+    expect(settings).not.toContain('id="agent-default-mode"');
+  });
+
+  it("模型列表按当前接入 AI 动态拉取，不提供手动模型输入且无硬编码预设", () => {
+    expect(panel).not.toContain('"gpt-5-codex"');
+    expect(panel).not.toContain('"sonnet", "opus", "haiku"');
+    expect(panel).toContain("fetchedModelsByHarness");
+    expect(panel).toContain("sessionModelsByHarness");
+    expect(panel).not.toContain("agent-inline-input");
+    expect(panel).not.toContain("agent-inline-select--input");
+    expect(panel).toContain('t("agent.modelEmpty")');
+    expect(panel).toContain('t("agent.refreshModels")');
+    expect(panel).toContain("termix-harness-settings-changed");
+  });
+
+  it("Harness 下拉与徽标只显示名称，不拼接版本号", () => {
+    const nameStart = panel.indexOf("function harnessDisplayName");
+    const nameBody = panel.slice(nameStart, nameStart + 220);
+    expect(nameBody).not.toContain("detectedVersion");
+    expect(nameBody).not.toContain("pluginVersion");
+    const badgeStart = panel.indexOf("const harnessBadge");
+    const badgeBody = panel.slice(badgeStart, badgeStart + 240);
+    expect(badgeBody).not.toContain("detectedVersion");
+    expect(badgeBody).not.toContain("pluginVersion");
   });
 
   it("assistant 消息支持段落、列表、代码块与行内代码渲染", () => {

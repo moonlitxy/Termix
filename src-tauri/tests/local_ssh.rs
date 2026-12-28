@@ -37,6 +37,7 @@ fn local_sshd_session(port: u16, key: String, user: String) -> Session {
         private_key_passphrase: None,
         group_id: None,
         memo: None,
+        region: None,
         encoding: "utf-8".into(),
         jump_session_id: None,
         agent_forward: false,

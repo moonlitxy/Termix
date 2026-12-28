@@ -92,8 +92,8 @@ export const DEFAULT_SETTINGS: Settings = {
   scrollback: 5000,
   monitorInterval: 2000,
   sftpPanelPosition: "bottom",
-  sftpPanelRatio: 0.22,
-  sftpPanelSideRatio: 0.28,
+  sftpPanelRatio: 0.32,
+  sftpPanelSideRatio: 0.32,
   rightPanelExpanded: false,
   transferWindowOpen: false,
   commandInputDefaultOpen: true,
@@ -128,7 +128,7 @@ export function loadSettings(): Settings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<Settings> & { theme?: string };
-    // 旧版本曾提供「跟随系统」；无明确主题时回退到默认主题（云白浅色）。
+    // 旧版本曾提供「跟随系统」；无明确主题时回退到默认主题（浅色）。
     const theme: Settings["theme"] =
       parsed.theme === "dark" || parsed.theme === "light"
         ? parsed.theme
@@ -150,11 +150,24 @@ export function loadSettings(): Settings {
       typeof parsed.agentIdleTimeoutMinutes === "number"
         ? clampAgentIdleTimeout(parsed.agentIdleTimeoutMinutes)
         : DEFAULT_SETTINGS.agentIdleTimeoutMinutes;
+    // 旧版默认 SFTP 占比偏小（0.22 / 0.28），迁移到新默认；用户手动调过的比例保持不动。
+    const sftpPanelRatio =
+      typeof parsed.sftpPanelRatio !== "number" ||
+      parsed.sftpPanelRatio === 0.22
+        ? DEFAULT_SETTINGS.sftpPanelRatio
+        : parsed.sftpPanelRatio;
+    const sftpPanelSideRatio =
+      typeof parsed.sftpPanelSideRatio !== "number" ||
+      parsed.sftpPanelSideRatio === 0.28
+        ? DEFAULT_SETTINGS.sftpPanelSideRatio
+        : parsed.sftpPanelSideRatio;
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
       theme,
       sftpPanelPosition,
+      sftpPanelRatio,
+      sftpPanelSideRatio,
       agentPanelOpen: parsed.agentPanelOpen === true,
       agentDockPosition,
       agentLeftRatio: clampAgentRatio(

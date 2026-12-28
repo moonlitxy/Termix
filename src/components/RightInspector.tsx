@@ -1,10 +1,17 @@
+import { useEffect, useState } from "react";
 import { Icon } from "./Icon";
 import { useApp, nextTabId } from "../store/app";
 import { useMonitor, selectMonitorConnection } from "../store/monitor";
 import { useT, getLang } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
 import { formatBytes } from "../lib/formatBytes";
-import type { Session } from "../types";
+import { toast } from "../store/feedback";
+import {
+  cachedServerRegion,
+  ensureServerRegion,
+  refreshServerRegion,
+} from "../lib/serverRegionCache";
+import type { ServerRegion, Session } from "../types";
 
 function formatRecentTime(ts: number | undefined): string {
   if (!ts) return "";
@@ -17,11 +24,17 @@ function formatRecentTime(ts: number | undefined): string {
   });
 }
 
-export function RightInspector({
-  onCollapse,
-}: {
-  onCollapse: () => void;
-}) {
+function normalizeRegionLabel(value: string): string {
+  return value
+    .split(" · ")
+    .map((part) => {
+      const trimmed = part.trim();
+      return [...trimmed].length >= 3 ? trimmed.replace(/市$/, "") : trimmed;
+    })
+    .join(" · ");
+}
+
+export function RightInspector() {
   const t = useT();
   const sessions = useApp((s) => s.sessions);
   const groups = useApp((s) => s.groups);
@@ -37,6 +50,11 @@ export function RightInspector({
   const netSpeed = useMonitor((s) => s.netSpeed);
   const sysInfo = useMonitor((s) => s.sysInfo);
   const connectionId = selectMonitorConnection(sftpContext, tabs, activeTabId);
+  const lang = getLang();
+  const [regionInfo, setRegionInfo] = useState<ServerRegion | null>(() =>
+    connectionId ? cachedServerRegion(connectionId, lang) : null
+  );
+  const [regionLoading, setRegionLoading] = useState(false);
 
   const visibleTabs = tabs.filter((item) => !item.hidden);
   const activeTab =
@@ -46,6 +64,7 @@ export function RightInspector({
   const session = activeTab
     ? sessions.find((item) => item.id === activeTab.sessionId) ?? null
     : null;
+  const sessionId = session?.id ?? null;
   const group = session?.groupId
     ? groups.find((item) => item.id === session.groupId)
     : undefined;
@@ -69,6 +88,76 @@ export function RightInspector({
       : null;
   const cpuPct = metrics ? Math.round(metrics.cpu) : null;
   const diskPct = metrics ? Math.round(metrics.diskUsedPct) : null;
+  const osText = sysInfo
+    ? `${sysInfo.osName || "-"}${sysInfo.osVersion ? " " + sysInfo.osVersion : ""}`
+    : "-";
+  const regionMatchesLang = (value: string | undefined, targetLang: string) => {
+    if (!value) return false;
+    const hasCjk = /[\u4e00-\u9fff]/.test(value);
+    return targetLang.startsWith("zh") ? hasCjk : !hasCjk;
+  };
+  useEffect(() => {
+    if (!connectionId) {
+      setRegionInfo(null);
+      setRegionLoading(false);
+      return;
+    }
+    const stored = normalizeRegionLabel(session?.region?.trim() || "");
+    if (stored && regionMatchesLang(stored, lang)) {
+      setRegionInfo((prev) =>
+        prev && prev.region === stored ? prev : { region: stored, publicIp: "" }
+      );
+      setRegionLoading(false);
+      return;
+    }
+    const cached = cachedServerRegion(connectionId, lang);
+    if (cached) {
+      setRegionInfo(cached);
+      setRegionLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setRegionLoading(true);
+    ensureServerRegion(connectionId, sessionId ?? undefined, lang)
+      .then((info) => {
+        if (cancelled) return;
+        setRegionInfo(info);
+        void useApp.getState().loadSessions();
+      })
+      .catch(() => {
+        if (!cancelled) setRegionInfo(null);
+      })
+      .finally(() => {
+        if (!cancelled) setRegionLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [connectionId, sessionId, lang, session?.region]);
+
+  const detectRegion = () => {
+    if (!connectionId || regionLoading) return;
+    setRegionLoading(true);
+    refreshServerRegion(connectionId, sessionId ?? undefined, lang)
+      .then((info) => {
+        setRegionInfo(info);
+        void useApp.getState().loadSessions();
+      })
+      .catch(() => setRegionInfo(null))
+      .finally(() => setRegionLoading(false));
+  };
+
+  const regionText =
+    (regionInfo?.region ? normalizeRegionLabel(regionInfo.region) : "") ||
+    (regionMatchesLang(session?.region, lang)
+      ? normalizeRegionLabel(session?.region?.trim() || "")
+      : "") ||
+    (regionLoading ? t("inspector.regionLoading") : "") ||
+    group?.name ||
+    t("inspector.ungrouped");
+  const regionTooltip = regionInfo?.publicIp
+    ? `${regionText} · ${regionInfo.publicIp}`
+    : regionText;
 
   const openSession = (item: Session) => {
     useApp.setState({ activity: "terminal" });
@@ -79,6 +168,16 @@ export function RightInspector({
       title: item.name,
       status: "connecting",
     });
+  };
+
+  const copyHost = async () => {
+    if (!session) return;
+    try {
+      await navigator.clipboard.writeText(session.host);
+      toast.success(t("inspector.hostCopied"));
+    } catch {
+      toast.error(t("session.copyFailed"));
+    }
   };
 
   const toggleConnection = async () => {
@@ -123,28 +222,13 @@ export function RightInspector({
 
   return (
     <aside className="right-inspector" aria-label={t("inspector.host")}>
-      <div className="insp-headrow">
-        <button
-          className="ds-btn ds-btn--tertiary ds-btn--icon insp-collapse"
-          type="button"
-          title={t("titlebar.inspectorHide")}
-          aria-label={t("titlebar.inspectorHide")}
-          onClick={onCollapse}
-        >
-          <Icon name="chevron-left" size={14} />
-        </button>
-        <span className="insp-title">
-          {t("inspector.host")}
-        </span>
-      </div>
-
       <div className="insp-host">
           {session && activeTab ? (
             <>
               <div className="insp-cover" />
               <div className="insp-avatar-row">
                 <span className="insp-avatar">
-                  <Icon name="terminal" size={24} />
+                  <Icon name="server" size={24} />
                   <i className={status === "connected" ? "" : "is-off"} />
                 </span>
               </div>
@@ -155,9 +239,18 @@ export function RightInspector({
                 </span>
               </div>
               <div className="insp-handle">
-                <span>
+                <span title={`${session.username}@${session.host}:${session.port}`}>
                   @{session.username} · {session.host}
                 </span>
+                <button
+                  type="button"
+                  className="insp-handle__copy"
+                  title={t("inspector.copyHost")}
+                  aria-label={t("inspector.copyHost")}
+                  onClick={() => void copyHost()}
+                >
+                  <Icon name="copy" size={12} />
+                </button>
                 <b className={status === "connected" ? "" : "is-off"}>
                   {statusLabel}
                 </b>
@@ -198,17 +291,36 @@ export function RightInspector({
                 </button>
               </div>
               <div className="insp-tiles">
-                <div className="insp-tile">
-                  <small>{t("inspector.group")}</small>
-                  <strong>{group?.name ?? t("inspector.ungrouped")}</strong>
+                <div
+                  className="insp-tile"
+                  data-tooltip={regionTooltip}
+                  title={regionTooltip}
+                >
+                  <small>{t("inspector.region")}</small>
+                  <strong>{regionText}</strong>
+                  {connectionId && (
+                    <button
+                      type="button"
+                      className="insp-tile__refresh"
+                      title={t("inspector.regionRefresh")}
+                      aria-label={t("inspector.regionRefresh")}
+                      disabled={regionLoading}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        detectRegion();
+                      }}
+                    >
+                      <Icon name="refresh" size={11} />
+                    </button>
+                  )}
                 </div>
-                <div className="insp-tile">
+                <div
+                  className="insp-tile"
+                  data-tooltip={osText}
+                  title={osText}
+                >
                   <small>{t("inspector.system")}</small>
-                  <strong>
-                    {sysInfo
-                      ? `${sysInfo.osName}${sysInfo.osVersion ? " " + sysInfo.osVersion : ""}`
-                      : "-"}
-                  </strong>
+                  <strong>{osText}</strong>
                 </div>
               </div>
               <div className="insp-res">

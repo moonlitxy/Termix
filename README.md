@@ -64,19 +64,21 @@
 - 右侧可展开面板：CPU / 内存 / 磁盘 / 网络速率 / 网络连接数（颜色分级）
 - **单一数据源**：右侧面板与「监控」模块由同一轮询驱动，两处数据完全一致
 - **切换标签无感恢复**：每条连接保留最近监控快照，切回标签先显示缓存数据，再立即刷新
-- 监控详情页：指标卡 + CPU 实时曲线 + **CPU 核心数 / 主频** + **运行时长**（独立递增）+ 磁盘分区详情 + 进程 Top
+- 监控详情页：指标卡 + CPU 实时曲线（支持 1 小时 / 6 小时 / 24 小时范围与本机采样历史）+ **CPU 核心数 / 主频** + **运行时长**（独立递增）+ 磁盘分区详情 + 进程 Top
+- 工作台支持最近 24 小时 / 7 天 / 30 天周期切换；「实时」入口可跳转监控页
 - 刷新间隔可在设置中调整（1 / 2 / 5 秒）
 
 ### 本地 Agent（Harness 插件）
 - Agent 面板默认停靠右侧，支持切换左侧 / 底部、拖拽尺寸与重启记忆；关闭面板不终止后台运行中的会话
-- Termix 只实现通用插件宿主协议 `termix-harness-v1`，不内置自研模型循环、OpenCode 专用适配或 Harness 模型 API Key
+- 支持通用插件宿主协议 `termix-harness-v1`、ACP 与内置可选「直接 API」Provider（OpenAI 兼容 Chat Completions / Anthropic Messages）；直接 API 不依赖本地 CLI，API Key 仅保存在本机 SQLite，不回填界面或写入日志
 - 插件通过独立 `harness.json` 清单声明协议、适配器与版本兼容范围；OpenCode 是默认选中的插件，仓库提供 OpenCode、OpenCode ACP、Codex、Pi、Claude Code 独立插件包，均复用本机绝对路径；构建时由 `scripts/stage-harness-plugins.mjs` 编译当前平台适配器并随应用资源打包，设置页自动扫描内置插件清单并检测清单声明的任意 CLI，检测到后可一键安装，新增 Harness 只需新增插件包，无需修改主程序代码
 - Codex 插件使用隔离 `CODEX_HOME` 与一组 feature disable，只向模型暴露 Termix MCP 只读工具；OpenCode 通过 v2 `permissions` 拒绝本地工具后仅允许 `termix_*`
 - MCP 工具声明 `readOnlyHint` / `destructiveHint=false` / `openWorldHint=false`，兼容在 `approval_policy=never` 下运行的 Codex；未声明只读注解的工具不会被 Codex 自动放行
 - 会话历史保存到 SQLite，支持从 Agent 面板恢复消息与工具卡片、继续对话、删除记录；工具输出入库前再次脱敏和截断
 - 支持多服务器并行巡检：可多选已连接服务器并发下发同一问题并按服务器标注结果；空闲超时可在设置中配置（默认 30 分钟，0 关闭）
 - 单轮超过 60 秒没有任何事件时自动取消并终止 Harness（可用 `TERMIX_HARNESS_TURN_IDLE_TIMEOUT_SECS` 调整）；Termix Protocol 插件每 15 秒发送 `host/ping` 心跳
-- 模型信息来自 Harness（如 ACP `configOptions`）只读展示；设置页支持检查并安装底层 Harness 更新（检查与下载均遵循代理/镜像设置）
+- 支持选择模型：ACP 从 `configOptions` 动态读取并可切换；直接 API 使用设置页配置的模型列表；Claude Code / OpenCode / Codex 适配器通过 `TERMIX_SELECTED_MODEL` 透传所选模型；设置页支持检查并安装底层 Harness 更新（检查与下载均遵循代理/镜像设置）
+- 支持按 Harness 自定义提示词（设置 → Agent → 自定义提示词），保存在本机 SQLite；直接 API 作为 system prompt，其他 Harness 注入到每轮请求中
 - 写操作需审批：`restart_service` 使用固定命令模板与严格服务名校验，每次调用经审批 UI 确认（支持本次会话复用同一工具授权；超时/拒绝 fail-closed）并写入 SQLite 审计日志
 - 版本索引支持 Ed25519 签名校验（`TERMIX_HARNESS_PUBLIC_KEY` 注入公钥，签名无效 fail-closed；缺失签名仅在开发占位公钥下兼容，注入真实公钥后也 fail-closed）；发布可用 `node scripts/sign-harness-index.mjs --generate <key.pem>` 生成密钥、再以 `<versions.json> --key <key.pem>` 生成 `.sig`
 - 支持手动绝对路径、Termix 托管目录、PATH 与常见安装目录检测；默认按清单校验版本，`supportedVersionRange: "*"` 可跳过版本校验；不修改系统 PATH

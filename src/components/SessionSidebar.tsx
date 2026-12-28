@@ -651,7 +651,19 @@ export function SessionSidebar() {
         <div className="session-sidebar__section-title">{t("session.sessions")}</div>
         {sessions.length === 0 ? (
           <div className="session-sidebar__empty">
-            {favoritesOnly ? t("sidebar.noFavorites") : t("session.empty")}
+            <span>
+              {favoritesOnly ? t("sidebar.noFavorites") : t("session.empty")}
+            </span>
+            {!favoritesOnly && (
+              <button
+                className="ds-btn ds-btn--secondary ds-btn--sm"
+                type="button"
+                onClick={() => openNewConnection()}
+              >
+                <Icon name="plus" size={12} />
+                {t("session.newConnTitle")}
+              </button>
+            )}
           </div>
         ) : recentSessions.length === 0 ? (
           <div className="session-sidebar__empty">{t("session.noRecent")}</div>

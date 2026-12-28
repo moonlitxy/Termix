@@ -14,6 +14,8 @@ pub struct Session {
     pub private_key_passphrase: Option<String>,
     pub group_id: Option<String>,
     pub memo: Option<String>,
+    #[serde(default)]
+    pub region: Option<String>,
     pub encoding: String,
     /// 跳板机：复用另一已保存会话先连跳板，再经 direct-tcpip 到目标
     #[serde(default)]
@@ -38,6 +40,8 @@ pub struct SessionInput {
     pub private_key_passphrase: Option<String>,
     pub group_id: Option<String>,
     pub memo: Option<String>,
+    #[serde(default)]
+    pub region: Option<String>,
     pub encoding: Option<String>,
     pub jump_session_id: Option<String>,
     pub agent_forward: Option<bool>,
@@ -227,6 +231,13 @@ pub struct ServerIpAddresses {
     pub public: Vec<ServerIpInfo>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerRegion {
+    pub region: String,
+    pub public_ip: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentHistorySession {
@@ -247,6 +258,8 @@ pub struct AgentHistoryMessage {
     pub created_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -299,6 +312,8 @@ pub struct AgentHistoryMessageInput {
     pub created_at: Option<i64>,
     #[serde(default)]
     pub turn_id: Option<String>,
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -353,6 +368,7 @@ mod tests {
             private_key_passphrase: None,
             group_id: Some("g1".into()),
             memo: None,
+            region: None,
             encoding: "utf-8".into(),
             jump_session_id: None,
             agent_forward: false,

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { Icon } from "./Icon";
+import { AgentDropdown } from "./AgentDropdown";
 import { ipc, onAgentEvent } from "../lib/ipc";
 import { backendError, useT } from "../lib/i18n";
 import { useApp } from "../store/app";
@@ -32,6 +33,11 @@ import {
   parseAgentMarkdown,
 } from "../lib/agentMarkdown";
 import {
+  contextUsagePercent,
+  formatDuration,
+  formatTokenCount,
+} from "../lib/agentMetrics";
+import {
   buildAgentHistorySaveInput,
   historyRecordToUi,
   historySnapshotKey,
@@ -46,12 +52,84 @@ import type {
   AgentEvent,
   AgentHistorySaveInput,
   AgentHistorySession,
-  AgentMode,
   AgentPromptMessage,
   AgentSessionInfo,
   AgentSessionStatus,
+  DirectApiSettingsView,
+  HarnessModelOption,
   HarnessPluginView,
 } from "../types";
+
+const AGENT_MODELS_KEY = "termix.agentModelByHarness";
+
+function loadAgentModelSelections(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(AGENT_MODELS_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const result: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === "string" && value.trim()) {
+        result[key] = value.trim();
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function saveAgentModelSelections(map: Record<string, string>): void {
+  try {
+    localStorage.setItem(AGENT_MODELS_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore quota/private mode */
+  }
+}
+
+function buildDirectApiHarness(
+  api: DirectApiSettingsView,
+  label: string
+): HarnessPluginView {
+  return {
+    id: "direct-api",
+    name: label,
+    pluginVersion: "builtin",
+    protocol: "direct-api",
+    license: "Built-in",
+    installed: true,
+    enabled: true,
+    adapterPath: null,
+    harnessName: label,
+    reuseLocal: true,
+    minVersion: "0.0.0",
+    supportedVersionRange: "*",
+    detectedPath: null,
+    detectedVersion: null,
+    source: null,
+    compatible: api.configured,
+    installHint: null,
+    error: null,
+    warning: null,
+    downloadSupported: false,
+    managedVersions: [],
+    activeVersion: null,
+    fixedVersion: null,
+    canRollback: false,
+  };
+}
+
+function harnessDisplayName(
+  item: HarnessPluginView,
+  t: (key: string, vars?: Record<string, string | number>) => string
+): string {
+  return item.installed
+    ? item.name
+    : `${item.name} · ${t("agent.notInstalled")}`;
+}
 
 interface UiMessage {
   id: string;
@@ -59,6 +137,7 @@ interface UiMessage {
   content: string;
   turnId?: string;
   pending?: boolean;
+  durationMs?: number;
   serverLabel?: string;
   sessionId?: string;
 }
@@ -93,6 +172,10 @@ function createTurnId(): string {
     return crypto.randomUUID();
   }
   return `turn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function monotonicNow(): number {
+  return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
 
 function formatHistoryTime(timestamp: number): string {
@@ -319,7 +402,7 @@ function AgentToolCard({ tool }: { tool: AgentToolCallView }) {
         </span>
         {tool.durationMs !== undefined && (
           <span className="agent-tool-card__duration">
-            {tool.durationMs}ms
+            {formatDuration(tool.durationMs)}
           </span>
         )}
         <span className="agent-tool-card__hint">
@@ -371,7 +454,7 @@ function AgentToolGroup({ tools }: { tools: AgentToolCallView[] }) {
         </span>
         {hasDuration && (
           <span className="agent-tool-group__duration">
-            {totalDuration}ms
+            {formatDuration(totalDuration)}
           </span>
         )}
         <span className="agent-tool-card__hint">
@@ -470,10 +553,32 @@ function AgentPanelTab({
   const [harnesses, setHarnesses] = useState<HarnessPluginView[]>([]);
   const [harnessesLoading, setHarnessesLoading] = useState(false);
   const [harnessError, setHarnessError] = useState("");
+  const [directApi, setDirectApi] = useState<DirectApiSettingsView | null>(
+    null
+  );
   const [selectedHarnessId, setSelectedHarnessId] = useState(
     () => loadSettings().agentHarnessId
   );
-  const [mode, setMode] = useState<AgentMode>(() => loadSettings().agentMode);
+  const [sessionModelsByHarness, setSessionModelsByHarness] = useState<
+    Record<string, HarnessModelOption[]>
+  >({});
+  const [fetchedModelsByHarness, setFetchedModelsByHarness] = useState<
+    Record<string, HarnessModelOption[]>
+  >({});
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsFetchError, setModelsFetchError] = useState("");
+  const modelsRequestRef = useRef<{ key: string; seq: number }>({
+    key: "",
+    seq: 0,
+  });
+  const [modelsReloadTick, setModelsReloadTick] = useState(0);
+  const [sessionModelIds, setSessionModelIds] = useState<
+    Record<string, string>
+  >({});
+  const [selectedModels, setSelectedModels] = useState<Record<string, string>>(
+    loadAgentModelSelections
+  );
+  const mode = "agent" as const;
 
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [toolCalls, setToolCalls] = useState<AgentToolCallView[]>([]);
@@ -495,6 +600,7 @@ function AgentPanelTab({
 
   const sessionRef = useRef<AgentSessionInfo | null>(null);
   const currentTurnRef = useRef<string | null>(null);
+  const turnStartedAtRef = useRef<Map<string, number>>(new Map());
   const parallelSessionsRef = useRef<Map<string, AgentSessionInfo>>(new Map());
   const activeTurnIdsRef = useRef<Set<string>>(new Set());
   const turnLabelsRef = useRef<Map<string, string>>(new Map());
@@ -515,6 +621,13 @@ function AgentPanelTab({
   const skipConnectionHistoryResetRef = useRef(false);
   const tRef = useRef(t);
   tRef.current = t;
+  const takeTurnDuration = (turnId?: string): number | undefined => {
+    if (!turnId) return undefined;
+    const startedAt = turnStartedAtRef.current.get(turnId);
+    if (startedAt === undefined) return undefined;
+    turnStartedAtRef.current.delete(turnId);
+    return Math.max(0, Math.round(monotonicNow() - startedAt));
+  };
   const timeline = useMemo(
     () => buildAgentTimeline(messages, toolCalls),
     [messages, toolCalls]
@@ -527,12 +640,24 @@ function AgentPanelTab({
     el.style.height = `${Math.min(180, Math.max(86, el.scrollHeight))}px`;
   }, [input, panelExposed]);
 
+  const allHarnesses = useMemo(() => {
+    if (!directApi?.configured) return harnesses;
+    return [
+      ...harnesses,
+      buildDirectApiHarness(directApi, t("agent.directApi")),
+    ];
+  }, [harnesses, directApi, t]);
   const installedHarnesses = useMemo(
-    () => harnesses.filter((item) => item.installed && item.enabled && item.compatible),
-    [harnesses]
+    () =>
+      allHarnesses.filter(
+        (item) => item.installed && item.enabled && item.compatible
+      ),
+    [allHarnesses]
   );
   const selectedHarness = useMemo(() => {
-    const preferred = harnesses.find((item) => item.id === selectedHarnessId);
+    const preferred = allHarnesses.find(
+      (item) => item.id === selectedHarnessId
+    );
     if (
       preferred &&
       preferred.installed &&
@@ -541,11 +666,78 @@ function AgentPanelTab({
     ) {
       return preferred;
     }
-    const fallback = harnesses.find(
+    const fallback = allHarnesses.find(
       (item) => item.installed && item.enabled && item.compatible
     );
-    return fallback ?? preferred ?? harnesses[0] ?? null;
-  }, [harnesses, selectedHarnessId]);
+    return fallback ?? preferred ?? allHarnesses[0] ?? null;
+  }, [allHarnesses, selectedHarnessId]);
+  const activeHarnessId = selectedHarness?.id ?? "";
+  const currentModelChoice = selectedModels[activeHarnessId] ?? "";
+  const modelOptions = useMemo<HarnessModelOption[]>(() => {
+    if (!selectedHarness) return [];
+    const combined: HarnessModelOption[] = [];
+    const append = (items?: HarnessModelOption[]) => {
+      for (const item of items ?? []) {
+        const existing = combined.find((entry) => entry.id === item.id);
+        if (!existing) {
+          combined.push({ ...item });
+        } else if (
+          existing.contextWindow === undefined &&
+          item.contextWindow !== undefined
+        ) {
+          existing.contextWindow = item.contextWindow;
+        }
+      }
+    };
+    append(fetchedModelsByHarness[selectedHarness.id]);
+    append(sessionModelsByHarness[selectedHarness.id]);
+    if (selectedHarness.id === "direct-api") {
+      const models =
+        directApi?.models && directApi.models.length > 0
+          ? directApi.models
+          : directApi?.model
+            ? [directApi.model]
+            : [];
+      append(models.map((id) => ({ id, name: id })));
+    }
+    return combined;
+  }, [
+    selectedHarness,
+    sessionModelsByHarness,
+    fetchedModelsByHarness,
+    directApi,
+  ]);
+  const selectableModels = modelOptions;
+  const modelListTitle = modelsFetchError
+    ? modelsFetchError || t("agent.modelFetchFailed")
+    : modelsLoading
+      ? t("agent.modelLoading")
+      : modelOptions.length > 0
+        ? t("agent.modelFromProvider")
+        : t("agent.modelEmpty");
+  const modelSelectValue = (() => {
+    if (selectableModels.length === 0) return "";
+    const preferred =
+      currentModelChoice || sessionModelIds[activeHarnessId] || "";
+    if (preferred && selectableModels.some((item) => item.id === preferred)) {
+      return preferred;
+    }
+    return selectableModels[0]?.id ?? "";
+  })();
+  const selectedModelOption = selectableModels.find(
+    (item) => item.id === modelSelectValue
+  );
+  const contextUsedTokens = usage
+    ? usage.inputTokens + usage.outputTokens
+    : 0;
+  const contextWindow = selectedModelOption?.contextWindow;
+  const contextPercent = contextUsagePercent(
+    contextUsedTokens,
+    contextWindow
+  );
+  const contextLimitLabel = contextWindow
+    ? formatTokenCount(contextWindow)
+    : "";
   const canUseHarness = !!(
     selectedHarness &&
     selectedHarness.installed &&
@@ -734,14 +926,124 @@ function AgentPanelTab({
   }, [panelExposed]);
 
   useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      ipc
+        .harnessSettingsGet()
+        .then((settings) => {
+          if (cancelled) return;
+          setDirectApi(settings.directApi ?? null);
+          setSessionModelsByHarness((prev) => {
+            if (!("direct-api" in prev)) return prev;
+            const next = { ...prev };
+            delete next["direct-api"];
+            return next;
+          });
+          setFetchedModelsByHarness((prev) => {
+            if (!("direct-api" in prev)) return prev;
+            const next = { ...prev };
+            delete next["direct-api"];
+            return next;
+          });
+          setModelsReloadTick((tick) => tick + 1);
+        })
+        .catch(() => {
+          /* browser mode */
+        });
+    };
+    load();
+    window.addEventListener("termix-harness-settings-changed", load);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("termix-harness-settings-changed", load);
+    };
+  }, []);
+
+  useEffect(() => {
     const sync = () => {
       const settings = loadSettings();
       setSelectedHarnessId(settings.agentHarnessId);
-      setMode(settings.agentMode);
     };
     window.addEventListener(SETTINGS_CHANGE_EVENT, sync);
     return () => window.removeEventListener(SETTINGS_CHANGE_EVENT, sync);
   }, []);
+
+  const refreshModels = useCallback((notify = false) => {
+    const harnessId = activeHarnessId;
+    if (!harnessId) {
+      if (notify) toast.warning(tRef.current("agent.modelEmpty"));
+      return;
+    }
+    const seq = modelsRequestRef.current.seq + 1;
+    modelsRequestRef.current = { key: harnessId, seq };
+    setModelsLoading(true);
+    setModelsFetchError("");
+    ipc
+      .harnessModelsList(harnessId)
+      .then((list: HarnessModelOption[]) => {
+        if (
+          modelsRequestRef.current.seq !== seq ||
+          modelsRequestRef.current.key !== harnessId
+        ) {
+          return;
+        }
+        const normalized = Array.isArray(list)
+          ? list.filter(
+              (item): item is HarnessModelOption =>
+                !!item && typeof item.id === "string" && item.id.trim().length > 0
+            )
+          : [];
+        setFetchedModelsByHarness((prev) => ({
+          ...prev,
+          [harnessId]: normalized,
+        }));
+        if (notify) {
+          if (normalized.length > 0) {
+            toast.success(
+              tRef.current("agent.modelsLoaded", { n: normalized.length })
+            );
+          } else {
+            toast.warning(tRef.current("agent.modelEmpty"));
+          }
+        }
+      })
+      .catch((error: unknown) => {
+        if (
+          modelsRequestRef.current.seq !== seq ||
+          modelsRequestRef.current.key !== harnessId
+        ) {
+          return;
+        }
+        const message = backendError(String(error));
+        setModelsFetchError(
+          tRef.current("agent.modelFetchFailedDetail", { e: message })
+        );
+        if (notify) {
+          toast.error(
+            tRef.current("agent.modelFetchFailedDetail", { e: message })
+          );
+        }
+      })
+      .finally(() => {
+        if (
+          modelsRequestRef.current.seq === seq &&
+          modelsRequestRef.current.key === harnessId
+        ) {
+          setModelsLoading(false);
+        }
+      });
+  }, [activeHarnessId]);
+
+  useEffect(() => {
+    if (!activeHarnessId || !panelExposed) return;
+    refreshModels();
+    return () => {
+      modelsRequestRef.current = {
+        key: "",
+        seq: modelsRequestRef.current.seq + 1,
+      };
+    };
+  }, [activeHarnessId, panelExposed, modelsReloadTick, refreshModels]);
 
   useEffect(() => {
     onRunningChange(
@@ -854,6 +1156,7 @@ function AgentPanelTab({
         if (!event.turnId || !activeTurnIdsRef.current.has(event.turnId)) break;
         activeTurnIdsRef.current.delete(event.turnId);
         turnLabelsRef.current.delete(event.turnId);
+        const durationMs = takeTurnDuration(event.turnId);
         const status = event.type === "error" ? "error" : event.status;
         if (event.type === "error") {
           setError(`${event.code}: ${event.message}`);
@@ -876,7 +1179,12 @@ function AgentPanelTab({
                   : "agent.noResponse"
               );
             }
-            return { ...item, content, pending: false };
+            return {
+              ...item,
+              content,
+              pending: false,
+              ...(durationMs !== undefined ? { durationMs } : {}),
+            };
           })
         );
         if (activeTurnIdsRef.current.size === 0) {
@@ -976,6 +1284,7 @@ function AgentPanelTab({
         break;
       case "done":
         if (currentTurnRef.current !== event.turnId) break;
+        const durationMs = takeTurnDuration(event.turnId);
         clearStopTimer();
         currentTurnRef.current = null;
         setBusy(false);
@@ -1005,13 +1314,19 @@ function AgentPanelTab({
                   : "agent.noResponse"
               );
             }
-            return { ...item, content, pending: false };
+            return {
+              ...item,
+              content,
+              pending: false,
+              ...(durationMs !== undefined ? { durationMs } : {}),
+            };
           })
         );
         break;
       case "error":
         setError(`${event.code}: ${event.message}`);
         if (event.turnId && currentTurnRef.current === event.turnId) {
+          const errorDurationMs = takeTurnDuration(event.turnId);
           clearStopTimer();
           currentTurnRef.current = null;
           setBusy(false);
@@ -1028,6 +1343,9 @@ function AgentPanelTab({
                     ...item,
                     content: item.content || tRef.current("agent.turnError"),
                     pending: false,
+                    ...(errorDurationMs !== undefined
+                      ? { durationMs: errorDurationMs }
+                      : {}),
                   }
                 : item
             )
@@ -1111,7 +1429,7 @@ function AgentPanelTab({
       const reconnectable = connectedTabs.some(
         (item) => item.connectionId === record.connectionId
       );
-      const harnessAvailable = harnesses.some(
+      const harnessAvailable = installedHarnesses.some(
         (item) =>
           item.id === record.harnessId &&
           item.installed &&
@@ -1146,6 +1464,7 @@ function AgentPanelTab({
       if (harnessAvailable) {
         setSelectedHarnessId(record.harnessId);
       }
+      turnStartedAtRef.current.clear();
       setMessages(ui.messages);
       setToolCalls(ui.toolCalls);
       setApprovals([]);
@@ -1239,6 +1558,38 @@ function AgentPanelTab({
     };
   }, []);
 
+  const rememberSessionInfo = (
+    info: AgentSessionInfo,
+    requestedModelId?: string
+  ) => {
+    if (info.models && info.models.length > 0) {
+      const nextModels = info.models;
+      setSessionModelsByHarness((prev) => {
+        const current = prev[info.harnessId];
+        if (
+          current &&
+          current.length === nextModels.length &&
+          current.every(
+            (item, index) =>
+              item.id === nextModels[index]?.id &&
+              item.name === nextModels[index]?.name
+          )
+        ) {
+          return prev;
+        }
+        return { ...prev, [info.harnessId]: nextModels };
+      });
+    }
+    const modelId = info.modelId || requestedModelId || "";
+    if (modelId) {
+      setSessionModelIds((prev) =>
+        prev[info.harnessId] === modelId
+          ? prev
+          : { ...prev, [info.harnessId]: modelId }
+      );
+    }
+  };
+
   const ensureSession = async (): Promise<AgentSessionInfo> => {
     const generation = sessionGenerationRef.current;
     if (!selectedConnectionId) {
@@ -1253,6 +1604,7 @@ function AgentPanelTab({
       existing.connectionId === selectedConnectionId &&
       existing.harnessId === selectedHarness.id
     ) {
+      rememberSessionInfo(existing);
       setModelInfo(existing.modelInfo ?? null);
       return existing;
     }
@@ -1268,12 +1620,20 @@ function AgentPanelTab({
       connectionId: selectedConnectionId,
       harnessId: selectedHarness.id,
       mode,
+      modelId:
+        selectedModels[selectedHarness.id]?.trim() ||
+        modelSelectValue ||
+        undefined,
     });
     if (generation !== sessionGenerationRef.current) {
       void ipc.agentSessionClose(info.sessionId).catch(() => {});
       throw new AgentOperationCancelled();
     }
     sessionRef.current = info;
+    rememberSessionInfo(
+      info,
+      selectedModels[selectedHarness.id]?.trim() || undefined
+    );
     setModelInfo(info.modelInfo ?? null);
     if (!activeHistoryIdRef.current) {
       activeHistoryIdRef.current = info.sessionId;
@@ -1287,6 +1647,7 @@ function AgentPanelTab({
     if (!selectedHarness) {
       throw new Error(tRef.current("agent.noHarness"));
     }
+    const startedAt = monotonicNow();
     clearIdleTimer();
     const history: AgentPromptMessage[] = messages
       .filter(
@@ -1338,17 +1699,26 @@ function AgentPanelTab({
               connectionId: target.connectionId,
               harnessId: selectedHarness.id,
               mode,
+              modelId:
+                selectedModels[selectedHarness.id]?.trim() ||
+                modelSelectValue ||
+                undefined,
             });
             if (generation !== sessionGenerationRef.current) {
               void ipc.agentSessionClose(info.sessionId).catch(() => {});
               throw new AgentOperationCancelled();
             }
             sessions.set(info.sessionId, info);
+            rememberSessionInfo(
+              info,
+              selectedModels[selectedHarness.id]?.trim() || undefined
+            );
           }
           if (!activeHistoryIdRef.current) {
             activeHistoryIdRef.current = info.sessionId;
           }
           const turnId = createTurnId();
+          turnStartedAtRef.current.set(turnId, startedAt);
           activeTurnIdsRef.current.add(turnId);
           turnLabelsRef.current.set(turnId, target.name);
           const result = await ipc.agentPrompt({
@@ -1377,6 +1747,11 @@ function AgentPanelTab({
       ) {
         return;
       }
+      const failedDurations = new Map<string, number>();
+      for (const turnId of activeTurnIdsRef.current) {
+        const durationMs = takeTurnDuration(turnId);
+        if (durationMs !== undefined) failedDurations.set(turnId, durationMs);
+      }
       activeTurnIdsRef.current.clear();
       turnLabelsRef.current.clear();
       clearStopTimer();
@@ -1396,6 +1771,9 @@ function AgentPanelTab({
                 ...item,
                 content: item.content || tRef.current("agent.turnError"),
                 pending: false,
+              ...(item.turnId && failedDurations.has(item.turnId)
+                ? { durationMs: failedDurations.get(item.turnId) }
+                : {}),
               }
             : item
         )
@@ -1407,6 +1785,7 @@ function AgentPanelTab({
     const generation = sessionGenerationRef.current;
     const text = (override ?? input).trim();
     if (!text || busy || !canSend) return;
+    const startedAt = monotonicNow();
     lastPromptRef.current = text;
     if (isParallel) {
       await sendParallel(text);
@@ -1435,6 +1814,7 @@ function AgentPanelTab({
       history.push({ role: "user", content: text });
 
       const turnId = createTurnId();
+      turnStartedAtRef.current.set(turnId, startedAt);
       currentTurnRef.current = turnId;
       setInput("");
       setMessages((prev) => [
@@ -1474,6 +1854,8 @@ function AgentPanelTab({
         return;
       }
       clearStopTimer();
+      const failedTurnId = currentTurnRef.current ?? undefined;
+      const failedDurationMs = takeTurnDuration(failedTurnId);
       currentTurnRef.current = null;
       setBusy(false);
       setSessionStatus("error");
@@ -1490,6 +1872,10 @@ function AgentPanelTab({
                 ...item,
                 content: item.content || tRef.current("agent.turnError"),
                 pending: false,
+                ...(failedDurationMs !== undefined &&
+                item.turnId === failedTurnId
+                  ? { durationMs: failedDurationMs }
+                  : {}),
               }
             : item
         )
@@ -1502,6 +1888,22 @@ function AgentPanelTab({
     if (parallelSessionsRef.current.size > 0 && busy) {
       setSessionStatus("stopping");
       const sessions = Array.from(parallelSessionsRef.current.keys());
+      const stoppedDurations = new Map<string, number>();
+      for (const turnId of activeTurnIdsRef.current) {
+        const durationMs = takeTurnDuration(turnId);
+        if (durationMs !== undefined) stoppedDurations.set(turnId, durationMs);
+      }
+      if (stoppedDurations.size > 0) {
+        setMessages((prev) =>
+          prev.map((item) =>
+            item.role === "assistant" &&
+            item.turnId &&
+            stoppedDurations.has(item.turnId)
+              ? { ...item, durationMs: stoppedDurations.get(item.turnId) }
+              : item
+          )
+        );
+      }
       await Promise.all(
         sessions.map((sessionId) =>
           ipc.agentCancel(sessionId).catch(() => false)
@@ -1520,6 +1922,9 @@ function AgentPanelTab({
                 ...item,
                 content: item.content || tRef.current("agent.stopped"),
                 pending: false,
+                ...(item.turnId && stoppedDurations.has(item.turnId)
+                  ? { durationMs: stoppedDurations.get(item.turnId) }
+                  : {}),
               }
             : item
         )
@@ -1528,6 +1933,16 @@ function AgentPanelTab({
     }
     if (!current || !busy) return;
     const turnId = currentTurnRef.current;
+    const stoppedDurationMs = takeTurnDuration(turnId ?? undefined);
+    if (stoppedDurationMs !== undefined && turnId) {
+      setMessages((prev) =>
+        prev.map((item) =>
+          item.role === "assistant" && item.turnId === turnId
+            ? { ...item, durationMs: stoppedDurationMs }
+            : item
+        )
+      );
+    }
     setSessionStatus("stopping");
     setError("");
     try {
@@ -1550,6 +1965,9 @@ function AgentPanelTab({
                   ...item,
                   content: tRef.current("agent.stopped"),
                   pending: false,
+                  ...(stoppedDurationMs !== undefined
+                    ? { durationMs: stoppedDurationMs }
+                    : {}),
                 }
               : item
           )
@@ -1576,6 +1994,9 @@ function AgentPanelTab({
                     ...item,
                     content: item.content || tRef.current("agent.stopped"),
                     pending: false,
+                    ...(stoppedDurationMs !== undefined
+                      ? { durationMs: stoppedDurationMs }
+                      : {}),
                   }
                 : item
             )
@@ -1606,6 +2027,7 @@ function AgentPanelTab({
     setHistoryLocked(false);
     lastSavedHistoryRef.current = "";
     historySaveWarnedRef.current = false;
+    turnStartedAtRef.current.clear();
     setMessages([]);
     setToolCalls([]);
     setApprovals([]);
@@ -1630,9 +2052,34 @@ function AgentPanelTab({
     }
   };
 
-  const chooseMode = (next: AgentMode) => {
-    setMode(next);
-    saveSettings({ ...loadSettings(), agentMode: next });
+  const persistModel = (harnessId: string, value: string) => {
+    const trimmed = value.trim();
+    setSelectedModels((prev) => {
+      const next = { ...prev };
+      if (trimmed) next[harnessId] = trimmed;
+      else delete next[harnessId];
+      saveAgentModelSelections(next);
+      return next;
+    });
+  };
+
+  const chooseModel = (modelId: string) => {
+    const harnessId = selectedHarness?.id;
+    if (!harnessId) return;
+    const value = modelId.trim();
+    persistModel(harnessId, value);
+    const session = sessionRef.current;
+    if (
+      session &&
+      session.harnessId === harnessId &&
+      !busy &&
+      value !== (sessionModelIds[harnessId] ?? "")
+    ) {
+      flushPendingHistory();
+      activeHistoryIdRef.current = null;
+      lastSavedHistoryRef.current = "";
+      void closeCurrentSession(false);
+    }
   };
 
   const chooseDock = (
@@ -1693,13 +2140,9 @@ function AgentPanelTab({
   };
 
   const harnessBadge = selectedHarness
-    ? `${selectedHarness.name} ${
-        selectedHarness.detectedVersion
-          ? selectedHarness.detectedVersion
-          : selectedHarness.installed && !selectedHarness.reuseLocal
-            ? selectedHarness.pluginVersion
-          : `· ${t("agent.notInstalled")}`
-      }`
+    ? selectedHarness.installed
+      ? selectedHarness.name
+      : `${selectedHarness.name} · ${t("agent.notInstalled")}`
     : t("agent.loading");
 
   return (
@@ -1903,7 +2346,7 @@ function AgentPanelTab({
           <div>{t("agent.noConnection")}</div>
         </div>
       ) : harnessesLoading &&
-        harnesses.length === 0 &&
+        allHarnesses.length === 0 &&
         messages.length === 0 ? (
         <div className="agent-panel__empty">
           <div>{t("agent.loading")}</div>
@@ -1956,17 +2399,12 @@ function AgentPanelTab({
               value={selectedHarness?.id ?? ""}
               onChange={(event) => chooseHarness(event.target.value)}
             >
-              {harnesses.length === 0 && (
+              {allHarnesses.length === 0 && (
                 <option value="">{t("agent.noHarness")}</option>
               )}
-              {harnesses.map((item) => (
+              {allHarnesses.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.name}
-                  {item.detectedVersion
-                    ? ` ${item.detectedVersion}`
-                    : item.installed && !item.reuseLocal
-                      ? ` ${item.pluginVersion}`
-                    : ` · ${t("agent.notInstalled")}`}
+                  {harnessDisplayName(item, t)}
                 </option>
               ))}
             </select>
@@ -2049,6 +2487,20 @@ function AgentPanelTab({
                         item.message.content
                       )}
                     </div>
+                    {item.message.role === "assistant" &&
+                      !item.message.pending &&
+                      item.message.durationMs !== undefined && (
+                        <div className="agent-msg__meta">
+                          <Icon name="clock" size={11} />
+                          <span>
+                            {t("agent.duration", {
+                              duration: formatDuration(
+                                item.message.durationMs
+                              ),
+                            })}
+                          </span>
+                        </div>
+                      )}
                   </div>
                 )
               )
@@ -2206,71 +2658,85 @@ function AgentPanelTab({
 
           <div className="agent-composer">
             <div className="agent-composer__toolbar">
-              <div
-                className="agent-mode-switch"
-                role="radiogroup"
-                aria-label={t("agent.mode")}
-              >
-                {(
-                  [
-                    ["ask", "agent.mode.ask", "agent.mode.askHint"],
-                    ["agent", "agent.mode.agent", "agent.mode.agentHint"],
-                  ] as const
-                ).map(([value, labelKey, hintKey]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    role="radio"
-                    aria-checked={mode === value}
-                    className={
-                      "agent-mode-switch__btn" +
-                      (mode === value ? " is-active" : "")
-                    }
-                    title={t(hintKey)}
-                    disabled={busy}
-                    onClick={() => chooseMode(value)}
-                  >
-                    {t(labelKey)}
-                  </button>
-                ))}
+              <AgentDropdown
+                ariaLabel={t("agent.harness")}
+                icon="sparkles"
+                value={selectedHarness?.id ?? ""}
+                options={installedHarnesses.map((item) => ({
+                  value: item.id,
+                  label: harnessDisplayName(item, t),
+                }))}
+                placeholder={t("agent.noHarness")}
+                disabled={busy}
+                onChange={chooseHarness}
+              />
+
+              <div className="agent-model-picker" title={modelListTitle}>
+                <AgentDropdown
+                  className="agent-inline-select--model"
+                  ariaLabel={t("agent.model")}
+                  icon="cpu"
+                  value={modelSelectValue}
+                  options={selectableModels.map((item) => ({
+                    value: item.id,
+                    label: item.name || item.id,
+                    hint:
+                      item.name && item.name !== item.id
+                        ? item.id
+                        : undefined,
+                  }))}
+                  placeholder={
+                    modelsLoading
+                      ? t("agent.modelLoading")
+                      : t("agent.modelEmpty")
+                  }
+                  emptyText={
+                    modelsLoading
+                      ? t("agent.modelLoading")
+                      : t("agent.modelEmpty")
+                  }
+                  footerText={
+                    selectableModels.length > 0
+                      ? t("agent.modelsCount", {
+                          n: selectableModels.length,
+                        })
+                      : undefined
+                  }
+                  searchPlaceholder={t("agent.searchModels")}
+                  searchable
+                  disabled={
+                    busy || !selectedHarness || selectableModels.length === 0
+                  }
+                  onChange={chooseModel}
+                />
+                <button
+                  type="button"
+                  className={
+                    "ds-btn ds-btn--tertiary ds-btn--icon ds-btn--sm agent-model-refresh" +
+                    (modelsLoading ? " is-loading" : "")
+                  }
+                  aria-label={t("agent.refreshModels")}
+                  title={t("agent.refreshModels")}
+                  aria-busy={modelsLoading}
+                  disabled={busy || !selectedHarness || modelsLoading}
+                  onClick={() => refreshModels(true)}
+                >
+                  <Icon name="refresh" size={12} />
+                </button>
               </div>
 
-              <label className="agent-inline-select">
-                <Icon name="sparkles" size={12} />
-                <select
-                  value={selectedHarness?.id ?? ""}
-                  aria-label={t("agent.harness")}
-                  disabled={busy}
-                  onChange={(event) => chooseHarness(event.target.value)}
-                >
-                  {installedHarnesses.length === 0 && (
-                    <option value="">{t("agent.noHarness")}</option>
-                  )}
-                  {installedHarnesses.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="agent-inline-select">
-                <Icon name="terminal" size={12} />
-                <select
-                  value={selectedConnectionId ?? ""}
-                  aria-label={t("agent.server")}
-                  disabled={busy || isParallel}
-                  onChange={(event) =>
-                    chooseConnection(event.target.value)
-                  }
-                >
-                  {connectedTabs.map((item) => (
-                    <option key={item.connectionId} value={item.connectionId}>
-                      {item.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <AgentDropdown
+                ariaLabel={t("agent.server")}
+                icon="terminal"
+                value={selectedConnectionId ?? ""}
+                options={connectedTabs.map((item) => ({
+                  value: item.connectionId,
+                  label: item.title,
+                }))}
+                placeholder={t("agent.unknownServer")}
+                disabled={busy || isParallel}
+                onChange={chooseConnection}
+              />
             </div>
 
             {connectedTabs.length > 1 && (
@@ -2322,12 +2788,25 @@ function AgentPanelTab({
 
             <div className="agent-composer__footer">
               <span className="agent-composer__hint">{t("agent.hint")}</span>
-              {usage && (
-                <span className="agent-composer__usage">
-                  {t("agent.usage", {
-                    input: usage.inputTokens,
-                    output: usage.outputTokens,
-                  })}
+              {contextUsedTokens > 0 && (
+                <span className="agent-composer__context">
+                  {contextPercent !== null && (
+                    <span className="agent-context-meter" aria-hidden="true">
+                      <span
+                        className="agent-context-meter__fill"
+                        style={{ width: `${contextPercent}%` }}
+                      />
+                    </span>
+                  )}
+                  {contextPercent !== null
+                    ? t("agent.contextUsage", {
+                        percent: contextPercent,
+                        used: formatTokenCount(contextUsedTokens),
+                        limit: contextLimitLabel,
+                      })
+                    : t("agent.contextTokens", {
+                        used: formatTokenCount(contextUsedTokens),
+                      })}
                 </span>
               )}
               {busy ? (

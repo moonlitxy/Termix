@@ -22,6 +22,7 @@ import eyeOff from "../assets/icons/eye-off.svg?raw";
 import file from "../assets/icons/file.svg?raw";
 import folder from "../assets/icons/folder.svg?raw";
 import grid2x2 from "../assets/icons/grid-2x2.svg?raw";
+import groups from "../assets/icons/groups.svg?raw";
 import help from "../assets/icons/help.svg?raw";
 import infoCircle from "../assets/icons/info-circle.svg?raw";
 import key from "../assets/icons/key.svg?raw";
@@ -37,6 +38,7 @@ import refresh from "../assets/icons/refresh.svg?raw";
 import scrollText from "../assets/icons/scroll-text.svg?raw";
 import search from "../assets/icons/search.svg?raw";
 import send from "../assets/icons/send.svg?raw";
+import server from "../assets/icons/server.svg?raw";
 import settings from "../assets/icons/settings.svg?raw";
 import sidebar from "../assets/icons/sidebar.svg?raw";
 import sidebarLeft from "../assets/icons/sidebar-left.svg?raw";
@@ -81,6 +83,7 @@ const ICONS: Record<string, string> = {
   file,
   folder,
   "grid-2x2": grid2x2,
+  groups,
   help,
   "info-circle": infoCircle,
   key,
@@ -98,6 +101,7 @@ const ICONS: Record<string, string> = {
   "scroll-text": scrollText,
   search,
   send,
+  server,
   settings,
   sidebar,
   sparkles,

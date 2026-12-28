@@ -146,6 +146,25 @@ describe("settings", () => {
     expect(loadSettings().sftpPanelPosition).toBe("bottom");
   });
 
+  it("旧版默认 SFTP 比例迁移到新默认值，自定义比例保留", () => {
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ sftpPanelRatio: 0.22, sftpPanelSideRatio: 0.28 })
+    );
+    expect(loadSettings()).toMatchObject({
+      sftpPanelRatio: DEFAULT_SETTINGS.sftpPanelRatio,
+      sftpPanelSideRatio: DEFAULT_SETTINGS.sftpPanelSideRatio,
+    });
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ sftpPanelRatio: 0.41, sftpPanelSideRatio: 0.36 })
+    );
+    expect(loadSettings()).toMatchObject({
+      sftpPanelRatio: 0.41,
+      sftpPanelSideRatio: 0.36,
+    });
+  });
+
   it("Agent 停靠、比例、Harness 与模式可持久化并 clamp", () => {
     saveSettings({
       ...DEFAULT_SETTINGS,

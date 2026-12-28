@@ -14,7 +14,10 @@ import {
   shortcutDisplayLabel,
 } from "../lib/shortcuts";
 import { ipc, onConnectionStatus, HISTORY_CHANGED_EVENT } from "../lib/ipc";
-import { subscribeTerminalOutput } from "../lib/terminalOutput";
+import {
+  ensureTerminalOutputReady,
+  subscribeTerminalOutput,
+} from "../lib/terminalOutput";
 import { highlightPrompt } from "../lib/terminalPrompt";
 import { terminalRegistry } from "../lib/terminalRegistry";
 import { confirmDialog } from "../store/feedback";
@@ -136,7 +139,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
     const windows = isWindowsPlatform();
     const terminal = new Terminal({
       fontFamily: windows ? TERMINAL_FONT_WINDOWS : TERMINAL_FONT_MAC,
-      fontSize: Math.max(11, prefs.fontSize - 1),
+      fontSize: Math.max(12, prefs.fontSize),
       fontWeight: windows ? 600 : 500,
       fontWeightBold: 700,
       lineHeight: 1.5,
@@ -166,6 +169,17 @@ export function TerminalView({ tab }: { tab: Tab }) {
     } catch {
       // 容器可能尚未布局，忽略
     }
+    // JetBrains Mono 是异步加载的 Web 字体，加载完成后字高可能变化；
+    // 重新 fit 一次，避免底部最后一行被裁切。
+    void document.fonts?.ready.then(() => {
+      if (cancelled) return;
+      try {
+        fitAddon.fit();
+        terminal.refresh(0, Math.max(0, terminal.rows - 1));
+      } catch {
+        /* ignore */
+      }
+    });
     // 进入终端视图时立即聚焦，恢复键盘输入（切换自 SFTP 等模块后无需手动点击）
     terminal.focus();
 
@@ -391,7 +405,7 @@ export function TerminalView({ tab }: { tab: Tab }) {
         return;
       }
       prefs = next;
-      terminal.options.fontSize = Math.max(11, next.fontSize - 1);
+      terminal.options.fontSize = Math.max(12, next.fontSize);
       terminal.options.scrollback = next.scrollback;
       terminal.options.cursorStyle = next.cursorStyle;
       window.clearTimeout(resizeTimer);
@@ -408,11 +422,22 @@ export function TerminalView({ tab }: { tab: Tab }) {
       updateTab(tab.id, { status: "connecting", error: undefined });
       terminal.write("Connecting to host...\r\n");
       try {
+        // 必须先等 Tauri 的 terminal-output 监听注册完成，再创建远端 shell，
+        // 否则连接很快时首屏提示符会早于监听到达而被丢弃（终端空白只有光标）。
+        await ensureTerminalOutputReady();
+        if (cancelled) return;
+        try {
+          fitAddon.fit();
+        } catch {
+          /* 布局尚未稳定时忽略 */
+        }
+        const cols = Math.max(20, terminal.cols || 80);
+        const rows = Math.max(5, terminal.rows || 24);
         const { connectionId: connId, shellId } = await ipc.sessionConnectTerminal(
           tab.sessionId,
           tab.id,
-          terminal.cols,
-          terminal.rows
+          cols,
+          rows
         );
         if (cancelled) {
           // 已卸载，清理这条连接和 shell

@@ -12,9 +12,18 @@ import {
   SETTINGS_CHANGE_EVENT,
 } from "../lib/settings";
 
-export function TitleBar() {
+interface TitleBarProps {
+  hostInspectorOpen?: boolean;
+  onToggleHostInspector?: () => void;
+}
+
+export function TitleBar({
+  hostInspectorOpen = false,
+  onToggleHostInspector,
+}: TitleBarProps = {}) {
   const t = useT();
   const activity = useApp((s) => s.activity);
+  const sessions = useApp((s) => s.sessions);
   const openPalette = useApp((s) => s.openPalette);
   const sidebarCollapsed = useApp((s) => s.sidebarCollapsed);
   const toggleSidebarCollapsed = useApp((s) => s.toggleSidebarCollapsed);
@@ -87,6 +96,16 @@ export function TitleBar() {
           onClick={toggleSidebarCollapsed}
         >
           <Icon name="sidebar" size={14} />
+          {sidebarCollapsed && (
+            <span className="titlebar__sidebar-toggle-label">
+              {t("sidebar.connections")}
+              {sessions.length > 0 && (
+                <span className="titlebar__sidebar-toggle-count">
+                  {sessions.length}
+                </span>
+              )}
+            </span>
+          )}
         </button>
         <span className="titlebar__brand">
           <span className="titlebar__brand-text">Termix</span>
@@ -107,6 +126,25 @@ export function TitleBar() {
         </button>
       </div>
       <div className="titlebar__right">
+        {onToggleHostInspector && (
+          <button
+            type="button"
+            className={
+              "titlebar__inspector-toggle" +
+              (hostInspectorOpen ? " is-active" : "")
+            }
+            title={
+              hostInspectorOpen
+                ? t("titlebar.inspectorHide")
+                : t("titlebar.inspectorShow")
+            }
+            aria-label={t("inspector.host")}
+            aria-pressed={hostInspectorOpen}
+            onClick={onToggleHostInspector}
+          >
+            <Icon name="panel-right" size={14} />
+          </button>
+        )}
         <div
           className="titlebar__theme"
           role="group"

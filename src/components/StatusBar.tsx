@@ -8,11 +8,13 @@ import { loadSettings, saveSettings } from "../lib/settings";
 interface StatusBarProps {
   hostOpen?: boolean;
   onToggleHostInspector?: () => void;
+  onShowHostInspector?: () => void;
 }
 
 export function StatusBar({
   hostOpen = false,
   onToggleHostInspector,
+  onShowHostInspector,
 }: StatusBarProps = {}) {
   const t = useT();
   const searchShortcut = appShortcutKey("K");
@@ -63,9 +65,14 @@ export function StatusBar({
           {statusText}
         </span>
         {session && (
-          <span className="status-bar__item status-bar__host">
+          <button
+            type="button"
+            className="status-bar__item status-bar__host status-bar__host-btn"
+            title={t("titlebar.inspectorShow")}
+            onClick={onShowHostInspector ?? onToggleHostInspector}
+          >
             {session.name}
-          </span>
+          </button>
         )}
         <span className="status-bar__item">SSH-2 · UTF-8</span>
       </div>
@@ -122,7 +129,7 @@ export function StatusBar({
             aria-pressed={hostOpen}
             onClick={onToggleHostInspector}
           >
-            <Icon name="plug" size={11} />
+            <Icon name="panel-right" size={11} />
             {t("inspector.host")}
           </button>
         )}

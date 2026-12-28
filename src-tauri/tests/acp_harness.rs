@@ -38,7 +38,17 @@ while IFS= read -r line; do
       ;;
     *'"method":"session/new"'*)
       printf '%s\n' "$line" > "$ACP_CAPTURE"
-      printf '{"jsonrpc":"2.0","id":"%s","result":{"sessionId":"acp-fixture-session","configOptions":[{"id":"model","category":"model","currentValue":"opencode/big-pickle","options":[{"value":"opencode/big-pickle","name":"OpenCode / Big Pickle"}]}]}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":"%s","result":{"sessionId":"acp-fixture-session","configOptions":[{"id":"model","category":"model","currentValue":"opencode/big-pickle","options":[{"value":"opencode/big-pickle","name":"OpenCode / Big Pickle"},{"value":"opencode/other","name":"OpenCode / Other"}]}]}}\n' "$id"
+      ;;
+    *'"method":"session/set_config_option"'*)
+      case "$line" in
+        *'"value":"opencode/other"'*)
+          printf '{"jsonrpc":"2.0","id":"%s","result":{"configOptions":[{"id":"model","category":"model","currentValue":"opencode/other","options":[{"value":"opencode/big-pickle","name":"OpenCode / Big Pickle"},{"value":"opencode/other","name":"OpenCode / Other"}]}]}}\n' "$id"
+          ;;
+        *)
+          printf '{"jsonrpc":"2.0","id":"%s","error":{"code":-32602,"message":"unknown model"}}\n' "$id"
+          ;;
+      esac
       ;;
     *'"method":"session/prompt"'*)
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-fixture-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}}\n'
@@ -76,6 +86,14 @@ done
             host.model_info().as_deref(),
             Some("OpenCode / Big Pickle")
         );
+        assert_eq!(host.model_id().as_deref(), Some("opencode/big-pickle"));
+        assert_eq!(host.models().len(), 2);
+        host.set_model("opencode/other")
+            .await
+            .expect("ACP set model");
+        assert_eq!(host.model_id().as_deref(), Some("opencode/other"));
+        assert_eq!(host.model_info().as_deref(), Some("OpenCode / Other"));
+        assert!(host.set_model("opencode/missing").await.is_err());
         let mut events = host.event_receiver().expect("ACP event receiver");
         let accepted = host
             .prompt(PromptParams {

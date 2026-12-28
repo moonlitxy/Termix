@@ -3,15 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   callbacks: [] as Array<(e: { tabId: string; data: string }) => void>,
   unlisten: vi.fn(),
+  onTerminalOutput: vi.fn<
+    (cb: (e: { tabId: string; data: string }) => void) => Promise<() => void>
+  >(),
 }));
 
 vi.mock("../ipc", () => ({
-  onTerminalOutput: vi.fn(
-    async (cb: (e: { tabId: string; data: string }) => void) => {
-      mocks.callbacks.push(cb);
-      return mocks.unlisten;
-    }
-  ),
+  onTerminalOutput: mocks.onTerminalOutput,
 }));
 
 describe("terminalOutput", () => {
@@ -19,6 +17,11 @@ describe("terminalOutput", () => {
     vi.resetModules();
     mocks.callbacks.length = 0;
     mocks.unlisten.mockClear();
+    mocks.onTerminalOutput.mockReset();
+    mocks.onTerminalOutput.mockImplementation(async (cb) => {
+      mocks.callbacks.push(cb);
+      return mocks.unlisten;
+    });
   });
 
   it("按 tabId 分发，退订后不再收到", async () => {
@@ -51,5 +54,25 @@ describe("terminalOutput", () => {
 
     off();
     expect(mocks.unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("ensureTerminalOutputReady 等待底层监听注册完成", async () => {
+    let resolveListen: (fn: () => void) => void = () => {};
+    mocks.onTerminalOutput.mockImplementationOnce((cb) => {
+      mocks.callbacks.push(cb);
+      return new Promise<() => void>((resolve) => {
+        resolveListen = resolve;
+      });
+    });
+    const { ensureTerminalOutputReady } = await import("../terminalOutput");
+    let resolved = false;
+    const ready = ensureTerminalOutputReady().then(() => {
+      resolved = true;
+    });
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+    resolveListen(mocks.unlisten);
+    await ready;
+    expect(resolved).toBe(true);
   });
 });

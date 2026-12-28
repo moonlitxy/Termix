@@ -21,6 +21,7 @@ import type {
   GroupInput,
   HarnessPluginView,
   HarnessInstallProgressEvent,
+  HarnessModelOption,
   HarnessSettings,
   HarnessSettingsInput,
   HarnessSetPathInput,
@@ -36,6 +37,7 @@ import type {
   Snippet,
   SnippetInput,
   ServerIpAddresses,
+  ServerRegion,
   SysInfo,
   TransferProgressEvent,
   TransferTask,
@@ -226,12 +228,26 @@ export const ipc = {
     invoke<SysInfo>("system_info", { connectionId }),
   serverIpAddresses: (connectionId: string) =>
     invoke<ServerIpAddresses>("server_ip_addresses", { connectionId }),
+  serverRegion: (
+    connectionId: string,
+    sessionId?: string,
+    lang?: string,
+    force?: boolean
+  ) =>
+    invoke<ServerRegion>("server_region", {
+      connectionId,
+      sessionId,
+      lang,
+      force,
+    }),
 
   // ---- Agent Harness ----
   harnessSettingsGet: () => invoke<HarnessSettings>("harness_settings_get"),
   harnessSettingsSet: (input: HarnessSettingsInput) =>
     invoke<HarnessSettings>("harness_settings_set", { input }),
   harnessList: () => invoke<HarnessPluginView[]>("harness_list"),
+  harnessModelsList: (harnessId: string) =>
+    invoke<HarnessModelOption[]>("harness_models_list", { harnessId }),
   harnessRefresh: () => invoke<HarnessPluginView[]>("harness_refresh"),
   harnessSetPath: (input: HarnessSetPathInput) =>
     invoke<HarnessPluginView[]>("harness_set_path", { input }),

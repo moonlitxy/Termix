@@ -49,6 +49,7 @@ describe("agentHistory", () => {
           role: "assistant",
           content: "磁盘正常",
           pending: false,
+          durationMs: 1830,
         },
       ],
       toolCalls: [
@@ -68,7 +69,7 @@ describe("agentHistory", () => {
     expect(payload?.title).toBe("检查磁盘");
     expect(payload?.messages).toEqual([
       { role: "user", content: "检查磁盘" },
-      { role: "assistant", content: "磁盘正常" },
+      { role: "assistant", content: "磁盘正常", durationMs: 1830 },
     ]);
     expect(payload?.toolCalls[0].output).toBe("hello world");
     expect(payload?.toolCalls[0].durationMs).toBe(12);

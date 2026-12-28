@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { useApp } from "../store/app";
 import { useMonitor, selectMonitorConnection } from "../store/monitor";
@@ -14,6 +14,15 @@ import {
 import { useT } from "../lib/i18n";
 import { toast } from "../store/feedback";
 import type { ProcInfo, ServerIpAddresses } from "../types";
+import {
+  loadCpuHistory,
+  MONITOR_RANGE_MS,
+  MONITOR_RANGES,
+  recordCpuSample,
+  selectCpuRange,
+  type CpuSample,
+  type MonitorRange,
+} from "../lib/monitorHistory";
 
 function polyline(points: number[], width = 600, height = 160): string {
   if (points.length === 0) return "";
@@ -27,11 +36,38 @@ function polyline(points: number[], width = 600, height = 160): string {
     .join(" ");
 }
 
+export function topMonitorItems<T>(items: T[], limit = 10): T[] {
+  return items.slice(0, Math.max(0, limit));
+}
+
+function polylineTimed(
+  points: CpuSample[],
+  start: number,
+  end: number,
+  width = 600,
+  height = 160
+): string {
+  if (points.length < 2) return "";
+  const max = Math.max(...points.map((point) => point.cpu), 1);
+  const span = Math.max(1, end - start);
+  return points
+    .map((point) => {
+      const x = Math.min(
+        width,
+        Math.max(0, ((point.ts - start) / span) * width)
+      );
+      const y = height - (point.cpu / max) * (height - 8) - 4;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+}
+
 export function MonitorView() {
   const t = useT();
   const sftpContext = useApp((s) => s.sftpContext);
   const tabs = useApp((s) => s.tabs);
   const activeTabId = useApp((s) => s.activeTabId);
+  const activeTab = tabs.find((tab) => tab.id === activeTabId && !tab.hidden);
   const [procs, setProcs] = useState<ProcInfo[]>([]);
   const [serverIps, setServerIps] = useState<ServerIpAddresses | null>(null);
   const [showAllPrivateIps, setShowAllPrivateIps] = useState(false);
@@ -42,7 +78,42 @@ export function MonitorView() {
   const netSpeed = useMonitor((s) => s.netSpeed);
   const cpuHist = useMonitor((s) => s.cpuHist);
   const sysInfo = useMonitor((s) => s.sysInfo);
+  const lastSampleAt = useMonitor((s) => s.lastSampleAt);
   const connectionId = selectMonitorConnection(sftpContext, tabs, activeTabId);
+  const [range, setRange] = useState<MonitorRange>("6h");
+  const [history, setHistory] = useState<CpuSample[]>(() =>
+    connectionId ? loadCpuHistory(connectionId) : []
+  );
+  const recordedTsRef = useRef(0);
+  const seededConnRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    recordedTsRef.current = 0;
+    seededConnRef.current = null;
+    setHistory(connectionId ? loadCpuHistory(connectionId) : []);
+  }, [connectionId]);
+
+  useEffect(() => {
+    if (!connectionId) return;
+    if (lastSampleAt > 0 && metrics && lastSampleAt > recordedTsRef.current) {
+      recordedTsRef.current = lastSampleAt;
+      seededConnRef.current = connectionId;
+      setHistory(recordCpuSample(connectionId, lastSampleAt, metrics.cpu));
+      return;
+    }
+    if (history.length > 0 || cpuHist.length === 0) return;
+    if (seededConnRef.current === connectionId) return;
+    seededConnRef.current = connectionId;
+    let next = loadCpuHistory(connectionId);
+    if (next.length === 0) {
+      const base = Date.now();
+      const start = base - Math.max(0, cpuHist.length - 1) * 2000;
+      for (let index = 0; index < cpuHist.length; index += 1) {
+        next = recordCpuSample(connectionId, start + index * 2000, cpuHist[index]);
+      }
+    }
+    setHistory(next);
+  }, [connectionId, lastSampleAt, metrics, cpuHist, history.length]);
 
   useEffect(() => {
     if (!connectionId) {
@@ -73,7 +144,7 @@ export function MonitorView() {
       const interval = loadSettings().monitorInterval;
       const load = async () => {
         try {
-          const p = await ipc.monitorProcesses(connectionId, 20);
+          const p = await ipc.monitorProcesses(connectionId, 10);
           if (!stopped) setProcs(p);
         } catch {
           /* ignore */
@@ -163,9 +234,44 @@ export function MonitorView() {
   // 磁盘详情优先取根分区，其次第一个分区
   const rootDisk =
     metrics?.disks.find((d) => d.mount === "/") ?? metrics?.disks[0];
+  const rangeNow = lastSampleAt || Date.now();
+  const rangeStart = rangeNow - MONITOR_RANGE_MS[range];
+  const rangeHistory = selectCpuRange(history, range, rangeNow);
+  const rangeSpan =
+    rangeHistory.length >= 2
+      ? rangeHistory[rangeHistory.length - 1].ts - rangeHistory[0].ts
+      : 0;
+  const timedHistoryReady =
+    rangeHistory.length >= 2 &&
+    rangeSpan >= MONITOR_RANGE_MS[range] * 0.15;
+  const chartPoints = timedHistoryReady
+    ? polylineTimed(rangeHistory, rangeStart, rangeNow)
+    : polyline(cpuHist);
+  const chartEmpty = !chartPoints || (!timedHistoryReady && cpuHist.length < 2);
+  const visibleDisks = topMonitorItems(metrics?.disks ?? [], 10);
+  const visibleProcs = topMonitorItems(procs, 10);
 
   return (
     <div className="mon-view">
+      <div className="sec-head mon-head">
+        <h2>
+          {t("mon.title")}
+          {activeTab?.title && <span className="ws-sub">{activeTab.title}</span>}
+        </h2>
+        <div className="mon-range" role="group" aria-label={t("mon.range")}>
+          {MONITOR_RANGES.map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={range === item ? "is-active" : ""}
+              aria-pressed={range === item}
+              onClick={() => setRange(item)}
+            >
+              {t(`mon.range.${item}`)}
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="ds-card sys-card" aria-busy={!sysInfo}>
         <div className="res-card__head">
           <span className="res-card__label">
@@ -268,49 +374,42 @@ export function MonitorView() {
       </div>
 
       <div className="ds-card mon-chart">
-        <div className="res-card__head">
-          <span className="res-card__label">{t("mon.chartTitle")}</span>
+        <div className="res-card__head mon-chart__head">
+          <span className="res-card__label">{t("mon.cpuChartTitle")}</span>
+          <small className="mon-chart__sub">
+            {t(`mon.span.${range}`)}
+            {!timedHistoryReady &&
+              !chartEmpty &&
+              ` · ${t("mon.historyPending")}`}
+          </small>
         </div>
-        <svg viewBox="0 0 600 160" preserveAspectRatio="none" className="mon-chart__svg">
-          <polyline
-            points={polyline(cpuHist)}
-            fill="none"
-            stroke="var(--bg-brand)"
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </div>
-
-      <div className="ds-card mon-procs">
-        <div className="res-card__head">
-          <span className="res-card__label">
-            <Icon name="folder" size={14} />{t("mon.disks")}
-          </span>
-        </div>
-        <div className="mon-table mon-table--disks">
-          <div className="mon-table__head">
-            <span>{t("mon.mount")}</span>
-            <span>{t("mon.total")}</span>
-            <span>{t("mon.used")}</span>
-            <span>{t("mon.usage")}</span>
-          </div>
-          {(metrics?.disks ?? []).map((d) => (
-            <div className="mon-table__row" key={d.mount} title={d.mount}>
-              <span>{d.mount}</span>
-              <span>{formatBytes(d.total)}</span>
-              <span>{formatBytes(d.used)}</span>
-              <span style={{ color: resTextColor(d.pct) }}>
-                {d.pct.toFixed(0)}%
-              </span>
+        {chartEmpty ? (
+          <div className="mon-chart__empty">{t("mon.historyPending")}</div>
+        ) : (
+          <>
+            <svg
+              viewBox="0 0 600 160"
+              preserveAspectRatio="none"
+              className="mon-chart__svg"
+              aria-label={t("mon.cpuChartTitle")}
+            >
+              <polyline
+                points={chartPoints}
+                fill="none"
+                stroke="var(--bg-brand)"
+                strokeWidth="2"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <div className="mon-chart__axis" aria-hidden="true">
+              {t(`mon.axis.${range}`)
+                .split("|")
+                .map((label, index) => (
+                  <span key={index}>{label}</span>
+                ))}
             </div>
-          ))}
-          {(metrics?.disks ?? []).length === 0 && (
-            <div className="mon-table__row">
-              <span>{t("mon.disksEmpty")}</span>
-            </div>
-          )}
-        </div>
+          </>
+        )}
       </div>
 
       <div className="ds-card mon-procs">
@@ -355,6 +454,37 @@ export function MonitorView() {
 
       <div className="ds-card mon-procs">
         <div className="res-card__head">
+          <span className="res-card__label">
+            <Icon name="folder" size={14} />{t("mon.disks")}
+          </span>
+        </div>
+        <div className="mon-table mon-table--disks">
+          <div className="mon-table__head">
+            <span>{t("mon.mount")}</span>
+            <span>{t("mon.total")}</span>
+            <span>{t("mon.used")}</span>
+            <span>{t("mon.usage")}</span>
+          </div>
+          {visibleDisks.map((d) => (
+            <div className="mon-table__row" key={d.mount} title={d.mount}>
+              <span>{d.mount}</span>
+              <span>{formatBytes(d.total)}</span>
+              <span>{formatBytes(d.used)}</span>
+              <span style={{ color: resTextColor(d.pct) }}>
+                {d.pct.toFixed(0)}%
+              </span>
+            </div>
+          ))}
+          {visibleDisks.length === 0 && (
+            <div className="mon-table__row">
+              <span>{t("mon.disksEmpty")}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="ds-card mon-procs">
+        <div className="res-card__head">
           <span className="res-card__label">{t("mon.procs")}</span>
         </div>
         <div className="mon-table">
@@ -365,7 +495,7 @@ export function MonitorView() {
             <span>MEM%</span>
             <span>COMMAND</span>
           </div>
-          {procs.map((p, i) => (
+          {visibleProcs.map((p, i) => (
             <div className="mon-table__row" key={p.pid + "-" + i}>
               <span>{p.pid}</span>
               <span>{p.user}</span>
